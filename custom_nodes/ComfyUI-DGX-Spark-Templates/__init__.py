@@ -17,8 +17,7 @@ large-v3), and Chatterbox Speech, which runs the multilingual Chatterbox or
 Finnish-NLP's Finnish fine-tune of it.
 
 `character_nodes` keeps a picture and a voice sample together as a named
-character in input/cast/. `speech_text_nodes` cuts text into sentences and writes out numbers in Finnish
-words for speech. `language_model_nodes` runs chat models that core's Generate
+character in input/cast/. `speech_text_nodes` cuts text into sentences for speech. `language_model_nodes` runs chat models that core's Generate
 Text does not, such as the Finnish-trained Poro 2, through transformers.
 `body_nodes` runs FAB body estimation into core's SAM 3D Body pose data.
 `movieroll_nodes` runs Tencent's MovieRoll long-video sampler on core's HunyuanVideo 1.5
