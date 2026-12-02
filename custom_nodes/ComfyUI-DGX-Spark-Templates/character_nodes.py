@@ -2,9 +2,10 @@
 
 A character is a picture and a short recording of its voice, kept side by side
 in input/cast/ as <Name>.png and <Name>.flac (.wav, .mp3, .ogg and .m4a load
-too). Load Character lists the names that have both and returns the picture,
-the voice and the name, so a workflow that makes someone speak or appear picks
-them from one list instead of loading two files. Save Character adds one and
+too), and optionally <Name>.txt, one line saying who it is ("a boy of about
+15"). Load Character lists the names that have a picture and a voice and returns
+the picture, the voice, the name and the description, so a workflow that makes
+someone speak or appear picks them from one list instead of loading two files. Save Character adds one and
 refuses to replace an existing character unless overwrite is on.
 
 Names are limited to letters, digits, spaces, hyphens and apostrophes, so a name
@@ -73,11 +74,13 @@ class LoadCharacter:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "AUDIO", "STRING")
-    RETURN_NAMES = ("picture", "voice", "name")
+    RETURN_TYPES = ("IMAGE", "AUDIO", "STRING", "STRING")
+    RETURN_NAMES = ("picture", "voice", "name", "description")
     FUNCTION = "load"
     CATEGORY = "utilities"
-    DESCRIPTION = "Loads a character's picture and voice sample from input/cast/."
+    DESCRIPTION = ("Loads a character's picture, voice sample and description from input/cast/. The description, "
+                   "from <Name>.txt, says who the character is (\"a boy of about 15\"), so that a story writer or a "
+                   "picture prompt keeps the age; it is empty without one.")
 
     @classmethod
     def VALIDATE_INPUTS(cls, character):
@@ -87,7 +90,7 @@ class LoadCharacter:
 
     @classmethod
     def IS_CHANGED(cls, character):
-        paths = (character_path(character, ".png"), voice_path(character))
+        paths = (character_path(character, ".png"), voice_path(character), character_path(character, ".txt"))
         return tuple(os.path.getmtime(p) for p in paths if p and os.path.exists(p))
 
     def load(self, character):
@@ -95,7 +98,12 @@ class LoadCharacter:
             image = ImageOps.exif_transpose(image).convert("RGB")
             picture = torch.from_numpy(np.asarray(image).astype(np.float32) / 255.0)[None]
         waveform, sample_rate = load_audio(voice_path(character))
-        return (picture, {"waveform": waveform.unsqueeze(0), "sample_rate": sample_rate}, character)
+        text = character_path(character, ".txt")
+        description = ""
+        if os.path.exists(text):
+            with open(text, encoding="utf-8") as handle:
+                description = " ".join(handle.read().split())
+        return (picture, {"waveform": waveform.unsqueeze(0), "sample_rate": sample_rate}, character, description)
 
 
 class SaveCharacter:
@@ -110,6 +118,11 @@ class SaveCharacter:
                 "picture": ("IMAGE",),
                 "voice": ("AUDIO",),
             },
+            "optional": {
+                "description": ("STRING", {"default": "", "tooltip": "Who the character is, in a few English "
+                                                                     "words: \"a woman of about 30\". Saved as "
+                                                                     "<Name>.txt."}),
+            },
         }
 
     RETURN_TYPES = ("STRING",)
@@ -120,16 +133,20 @@ class SaveCharacter:
     DESCRIPTION = ("Saves a picture and a voice sample as a character in input/cast/, where Load Character "
                    "finds it.")
 
-    def save(self, name, overwrite, picture, voice):
+    def save(self, name, overwrite, picture, voice, description=""):
         name = " ".join(name.split())
         png = character_path(name, ".png")
         existing = [p for p in [png] + [character_path(name, e) for e in AUDIO_EXTENSIONS] if os.path.exists(p)]
+        text = character_path(name, ".txt")
         if existing and not overwrite:
             raise ValueError(f"A character named {name} already exists. Pick another name, or switch on "
                              "overwrite to replace it.")
         os.makedirs(cast_dir(), exist_ok=True)
-        for path in existing:
+        for path in existing + ([text] if os.path.exists(text) else []):
             os.remove(path)
+        if description and description.strip():
+            with open(text, "w", encoding="utf-8") as handle:
+                handle.write(" ".join(description.split()) + "\n")
         pixels = np.clip(picture[0].cpu().numpy() * 255.0, 0, 255).astype(np.uint8)
         Image.fromarray(pixels).save(png)
         self._write_flac(character_path(name, ".flac"), voice)

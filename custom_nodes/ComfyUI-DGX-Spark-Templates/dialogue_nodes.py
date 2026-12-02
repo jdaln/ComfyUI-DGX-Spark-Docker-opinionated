@@ -400,16 +400,18 @@ class SegmentsFromSubtitles:
             },
         }
 
-    RETURN_TYPES = ("AUDIO", "STRING", "STRING", "STRING", "FLOAT", "INT", "AUDIO", "FLOAT", "STRING", "IMAGE")
+    RETURN_TYPES = ("AUDIO", "STRING", "STRING", "STRING", "FLOAT", "INT", "AUDIO", "FLOAT", "STRING", "IMAGE",
+                    "STRING", "INT")
     RETURN_NAMES = ("audio", "subtitles", "segment_seconds", "prompt", "seconds", "count",
-                    "shot_audio", "shot_seconds", "shot_prompt", "shot_picture")
-    OUTPUT_IS_LIST = (False, False, False, False, False, False, True, True, True, True)
+                    "shot_audio", "shot_seconds", "shot_prompt", "shot_picture", "shot_speaker", "shot_first_line")
+    OUTPUT_IS_LIST = (False, False, False, False, False, False, True, True, True, True, True, True)
     FUNCTION = "plan"
     CATEGORY = "audio/dialogue"
     DESCRIPTION = ("Plans MiniMax H3 Easy shots from a speech track and its subtitles. Lengthens pauses where "
                    "needed so that every cut falls in a pause and every shot has a frame count H3 makes exactly; "
                    "the video then stays in sync with the speech. Outputs the adjusted track and subtitles, the "
-                   "Context Segments lengths and prompts, and per shot lists for one run per shot.")
+                   "Context Segments lengths and prompts, and per shot lists for one run per shot, with who each shot "
+                   "shows as the speakers input names them and the subtitle line (from 0) it starts with.")
 
     def check_lazy_status(self, shots, runs, speak_prompt, listen_prompt, language, lead_seconds, trail_seconds,
                           listen_min_seconds, max_shot_seconds, audio, subtitles, speakers=None, **pictures):
@@ -464,7 +466,8 @@ class SegmentsFromSubtitles:
               + f"; {sum(c for _, c in inserts) / rate:.2f} s of silence added")
         return ({"waveform": out.unsqueeze(0), "sample_rate": rate}, format_srt(new_cues),
                 ",".join(f"{length:.4f}" for length in lengths), "\n---\n".join(prompts), frames / H3_FPS,
-                len(plan), clips, lengths, prompts, shot_pictures)
+                len(plan), clips, lengths, prompts, shot_pictures, [shot["speaker"] or "" for shot in plan],
+                [shot["lines"][0] for shot in plan])
 
 
 def _fit_length(wave, samples):

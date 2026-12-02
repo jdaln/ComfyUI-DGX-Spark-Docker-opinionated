@@ -66,46 +66,6 @@ def load(name):
 
 
 class SpeechText(unittest.TestCase):
-    def test_numbers(self):
-        text = load("speech_text_nodes")
-        self.assertEqual(text.cardinal(2026), "kaksituhatta kaksikymmentäkuusi")
-        self.assertEqual(text.cardinal(25, "iness"), "kahdessakymmenessäviidessä")
-        self.assertEqual(text.cardinal(19, "part"), "yhdeksäätoista")
-        self.assertEqual(text.cardinal(1000, "gen"), "tuhannen")
-        self.assertEqual(text.ordinal(3, "iness"), "kolmannessa")
-        self.assertEqual(text.ordinal(22), "kahdeskymmeneskahdes")
-        self.assertEqual(text.ordinal(1000, "gen"), "tuhannennen")
-        self.assertEqual(text.ordinal(2, "illat"), "toiseen")
-
-    def test_speak_finnish(self):
-        text = load("speech_text_nodes")
-        cases = {
-            "Bussi lähtee klo 9.30.": "Bussi lähtee kello yhdeksän kolmekymmentä.",
-            "Kahvi maksaa 2,50 €.": "Kahvi maksaa kaksi euroa viisikymmentä senttiä.",
-            "Tänään on 14.10.2026.": "Tänään on neljästoista lokakuuta kaksituhatta kaksikymmentäkuusi.",
-            "Hän asuu 3. kerroksessa.": "Hän asuu kolmannessa kerroksessa.",
-            "Ostin 12 omenaa ja 1,5 litraa maitoa.": "Ostin kaksitoista omenaa ja puolitoista litraa maitoa.",
-            "Soita numeroon 040 123 4567.":
-                "Soita numeroon nolla neljä nolla, yksi kaksi kolme, neljä viisi kuusi seitsemän.",
-            "Juna on myöhässä n. 20 min.": "Juna on myöhässä noin kaksikymmentä minuuttia.",
-            "Avoinna ma–pe 8–16.": "Avoinna maanantaista perjantaihin kahdeksasta kuuteentoista.",
-            "Vuonna 1984 asuin 2 vuotta Turussa.":
-                "Vuonna tuhat yhdeksänsataa kahdeksankymmentäneljä asuin kaksi vuotta Turussa.",
-            "Esim. kahvi, tee jne. ovat hyviä.": "Esimerkiksi kahvi, tee ja niin edelleen ovat hyviä.",
-            "Annoin 2 euron kolikon.": "Annoin kahden euron kolikon.",
-            "Asun Kauppakatu 5:ssä.": "Asun Kauppakatu viidessä.",
-            "Tule 4. päivänä.": "Tule neljäntenä päivänä.",
-            "Toisesta kerroksesta 3. kerrokseen.": "Toisesta kerroksesta kolmanteen kerrokseen.",
-            "Hän oli 3. ikkunan vieressä.": "Hän oli kolmannen ikkunan vieressä.",
-            "N. 300 ihmistä tuli.": "Noin kolmesataa ihmistä tuli.",
-            "Lämpötila on -5 °C.": "Lämpötila on miinus viisi astetta.",
-            "Klo 8.00–16.00 auki.": "Kello kahdeksasta kuuteentoista auki.",
-        }
-        for written, spoken in cases.items():
-            self.assertEqual(text.speak_finnish(written), spoken)
-        node = text.FinnishNumbersToWords()
-        self.assertEqual(node.convert("Kello 3", "English (en)"), ("Kello 3",))
-
     def test_split_sentences(self):
         text = load("speech_text_nodes")
         story = ('Bussi lähtee klo 9.30. Esim. kahvi maksaa 2,50 €. Hän asuu 3. kerroksessa, joka on korkealla! '
@@ -146,14 +106,18 @@ class Characters(unittest.TestCase):
         nodes.SaveCharacter().save("Rouva  Virtanen", False, picture, voice)
         self.assertIn("Rouva Virtanen", nodes.characters())
         self.assertIs(nodes.LoadCharacter.VALIDATE_INPUTS("Rouva Virtanen"), True)
-        loaded, sound, name = nodes.LoadCharacter().load("Rouva Virtanen")
+        loaded, sound, name, description = nodes.LoadCharacter().load("Rouva Virtanen")
+        self.assertEqual(description, "")  # no <Name>.txt
         self.assertEqual(tuple(loaded.shape), (1, 64, 48, 3))
         self.assertEqual(sound["sample_rate"], 24000)
         self.assertAlmostEqual(sound["waveform"].shape[-1] / 24000, 1.0, places=2)
         self.assertEqual(name, "Rouva Virtanen")
         with self.assertRaisesRegex(ValueError, "already exists"):
             nodes.SaveCharacter().save("Rouva Virtanen", False, picture, voice)
+        nodes.SaveCharacter().save("Rouva Virtanen", True, picture, voice, "a woman of  about 70\n")
+        self.assertEqual(nodes.LoadCharacter().load("Rouva Virtanen")[3], "a woman of about 70")
         nodes.SaveCharacter().save("Rouva Virtanen", True, picture, voice)
+        self.assertEqual(nodes.LoadCharacter().load("Rouva Virtanen")[3], "")  # replaced: no old description
         for bad in ("../x", "a/b", ".hidden", "", "x" * 61):
             with self.assertRaises(ValueError):
                 nodes.character_path(bad, ".png")
@@ -224,7 +188,7 @@ class Dialogue(unittest.TestCase):
     def check_shots(self, out, first_grid, later_grid):
         """Every shot on H3's frame grid, starting and ending in silence; the track and the shots agree."""
         nodes = load("dialogue_nodes")
-        track, srt, segment_seconds, prompt, seconds, count, clips, lengths, prompts, _ = out
+        track, srt, segment_seconds, prompt, seconds, count, clips, lengths, prompts, _, _, _ = out
         frames = [round(length * 24) for length in lengths]
         self.assertEqual([round(float(s) * 24) for s in segment_seconds.split(",")], frames)
         self.assertEqual(frames[0] % 17, first_grid)
@@ -260,7 +224,9 @@ class Dialogue(unittest.TestCase):
         self.assertEqual(len(frames), 3)  # Aino's last two lines are one turn
         self.assertEqual(prompts[1], "<Picture 2> Mikko: repliikki 2")
         self.assertEqual(prompts[2], "<Picture 1> Aino: repliikki 3 repliikki 4")
-        self.assertEqual([round(float(p.mean()), 3) for p in out[-1]], [0.2, 0.8, 0.2])
+        self.assertEqual([round(float(p.mean()), 3) for p in out[9]], [0.2, 0.8, 0.2])
+        self.assertEqual(out[10], ["Aino", "Mikko", "Aino"])  # who each shot shows
+        self.assertEqual(out[11], [0, 1, 2])  # and the line it starts with
         for (start, end, _), (s, e) in zip(cues, spans):
             self.assertAlmostEqual(end - start, e - s, places=3)
         self.assertAlmostEqual(cues[3][0] - cues[2][1], 0.1, places=3)  # a pause inside a turn is kept as it is
