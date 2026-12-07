@@ -87,6 +87,11 @@ NEMOTRON_LANGUAGES = {
 SPEECH_VOCAB = 6561  # S3 speech tokens; ids at or above it are control tokens
 MAX_SPEECH_TOKENS = 1000  # 40 s at 25 tokens a second
 TRIES = 3  # seeds tried for a line that comes back too long
+# A voice whose sample speaks the text's own language (Load Character's "language", from <Name>.lang) is spoken
+# with guidance and a calmer temperature: on 29 short French lines in three runs, 1 in 22 talked on after its end
+# against 1 in 4 with the cross-language setting (cfg 0, temperature 0.8). Finnish and English keep their own.
+NATIVE_CFG = 0.7
+NATIVE_TEMPERATURE = 0.5
 
 _LOADED = {}
 
@@ -391,8 +396,10 @@ class ChatterboxSpeech:
                                                "tooltip": "When connected, overrides model and language: Finnish "
                                                           "uses the Finnish fine-tune, any other language the "
                                                           "multilingual model. Outside Finnish and English, "
-                                                          "cfg_weight is 0, so a voice sample in English brings no "
-                                                          "English accent."}),
+                                                          "cfg_weight is 0, so a voice sample in another language "
+                                                          "brings no accent; a voice whose sample is in the text's "
+                                                          "language (Load Character's .lang) gets cfg 0.7 and "
+                                                          "temperature 0.5, which talk on far less often."}),
             },
         }
 
@@ -410,14 +417,15 @@ class ChatterboxSpeech:
         if len(voice) not in (1, len(text)):
             raise ValueError(f"Got {len(voice)} voice samples for {len(text)} lines.")
         finnish, code, cfg = model[0] == FINNISH, language[0].rsplit("(", 1)[1].rstrip(")"), cfg_weight[0]
+        foreign_cfg = cfg  # for a voice sample in another language than the text
         if speech_language:
             code = language_code(speech_language[0])
             if not any(name.endswith(f"({code})") for name in LANGUAGES):
                 raise ValueError(f"Chatterbox does not speak {speech_language[0]!r}. It speaks {', '.join(LANGUAGES)}.")
             finnish = code == "fi"
             if code not in ("fi", "en"):
-                cfg = 0.0
-        settings = dict(exaggeration=exaggeration[0], cfg_weight=cfg, temperature=temperature[0],
+                foreign_cfg = 0.0  # keeps a sample's accent out of the text's language
+        settings = dict(exaggeration=exaggeration[0], cfg_weight=foreign_cfg, temperature=temperature[0],
                         repetition_penalty=repetition_penalty[0], min_p=min_p[0], top_p=top_p[0], seed=seed[0])
         try:
             clips = self._speak_all(voice, text, finnish, code, **settings)
@@ -443,7 +451,11 @@ class ChatterboxSpeech:
                 comfy.model_management.throw_exception_if_processing_interrupted()
                 if not line.strip():
                     raise ValueError(f"Line {i + 1} is empty.")
-                _write_wav(sample_path, voice[min(i, len(voice) - 1)])
+                sample = voice[min(i, len(voice) - 1)]
+                _write_wav(sample_path, sample)
+                line_cfg, line_temperature = cfg_weight, temperature
+                if language not in ("fi", "en") and sample.get("language") == language:
+                    line_cfg, line_temperature = NATIVE_CFG, NATIVE_TEMPERATURE
                 # the model now and then misses its stop token and talks on: then the next seed is tried
                 for attempt in range(TRIES):
                     torch.manual_seed(seed + attempt)
@@ -456,8 +468,8 @@ class ChatterboxSpeech:
                     tokens = F.pad(tokens, (1, 0), value=model.t3.hp.start_text_token)
                     tokens = F.pad(tokens, (0, 1), value=model.t3.hp.stop_text_token)
                     with torch.inference_mode():
-                        speech = _sample(model, t3_module, tokens, temperature, cfg_weight, repetition_penalty, min_p,
-                                         top_p)
+                        speech = _sample(model, t3_module, tokens, line_temperature, line_cfg, repetition_penalty,
+                                         min_p, top_p)
                         speech = tts.drop_invalid_tokens(speech)
                         speech = speech[speech < SPEECH_VOCAB].to(model.device)
                         wav, _ = model.s3gen.inference(speech_tokens=speech, ref_dict=model.conds.gen)
