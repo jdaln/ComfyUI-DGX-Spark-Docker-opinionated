@@ -57,7 +57,7 @@ def exists(name, dirs):
 
 
 def main():
-    lanes = json.load(open("/tmp/lanes.json"))["lanes"]
+    lanes = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanes.json")))["lanes"]
     only = set(sys.argv[1:])
     missing_total, checked = {}, 0
     for lane in lanes:

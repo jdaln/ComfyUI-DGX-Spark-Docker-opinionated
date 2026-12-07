@@ -5,12 +5,10 @@ Converts each lane's workflow with two versions of the harness and prints every
 input that differs. Nothing is queued and no model loads, so it is safe to run
 next to anything; it only needs the server up for /object_info.
 
-    git show HEAD:scripts/smoke/wf_smoke.py > /tmp/wf_smoke_old.py
-    docker cp /tmp/wf_smoke_old.py comfyui:/tmp/
-    docker cp scripts/smoke/wf_smoke.py comfyui:/tmp/
-    docker cp scripts/smoke/lanes.json comfyui:/tmp/
-    docker cp scripts/smoke/lane_prompt_diff.py comfyui:/tmp/
-    docker exec comfyui python3 /tmp/lane_prompt_diff.py /tmp/wf_smoke_old.py /tmp/wf_smoke.py [profile ...]
+    git show HEAD:scripts/smoke/wf_smoke.py | docker exec -i comfyui sh -c "cat > /tmp/wf_smoke_old.py"
+    docker exec comfyui python3 /workspace/scripts/smoke/lane_prompt_diff.py /tmp/wf_smoke_old.py /workspace/scripts/smoke/wf_smoke.py [profile ...]
+
+scripts/smoke is mounted read-only at /workspace/scripts/smoke; /tmp is the container's RAM.
 """
 import contextlib
 import glob
@@ -56,7 +54,7 @@ def main():
     old_path, new_path, only = sys.argv[1], sys.argv[2], set(sys.argv[3:])
     object_info = json.loads(urllib.request.urlopen("http://127.0.0.1:8188/object_info", timeout=120).read())
     changed, failed = [], []
-    for lane in json.load(open("/tmp/lanes.json"))["lanes"]:
+    for lane in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanes.json")))["lanes"]:
         profile, target = lane[0], lane[1]
         subs = lane[2] if len(lane) > 2 else {}
         if only and profile not in only:

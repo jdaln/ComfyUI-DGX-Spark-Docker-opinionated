@@ -1,18 +1,50 @@
-# Mounts an apps repository into ComfyUI's workflow folder.
+# Apps repository mount, and an optional second ComfyUI instance.
 #
 # Copy to docker-compose.override.yml, which docker compose merges into
 # docker-compose.yml on every `docker compose up`. The copy and ./apps are both
 # gitignored, so ./apps can be a separate git repository of its own.
 #
-# ./apps/workflows shows up in ComfyUI's workflow browser as the apps folder.
-# Whatever is saved there from the UI lands in that repository, and the Apps
-# sidebar lists every *.app.json in it. Mount the workflows/ subfolder rather
-# than the repository root: ComfyUI lists every file it finds, so a README next
-# to the apps would show up as a workflow.
+# ./apps/workflows shows in the workflow browser, and the Apps sidebar lists its *.app.json
+# files. Read-only: a save from the UI fails. Mount workflows/, not the repository root:
+# ComfyUI would list a README as a workflow.
 #
-# Create ./apps/workflows before the first start. If it is missing, Docker
-# creates it owned by root and ComfyUI cannot save into it.
+# Create ./apps/workflows before the first start, or Docker creates it as root.
 services:
   comfy:
     volumes:
-      - ./apps/workflows:/workspace/ComfyUI/user/default/workflows/apps
+      - ./apps/workflows:/workspace/ComfyUI/user/default/workflows/apps:ro
+
+# Second instance (comfyui-2, port 8189): same image, venv, node packs and models; own user,
+# input, output and caches. Create its folders first (../ComfyData is owned by root):
+#   sudo mkdir -p ../ComfyData/user2/{user,input,output}
+# Then uncomment:
+#
+#  comfy2:
+#    extends:
+#      file: docker-compose.yml
+#      service: comfy
+#    container_name: comfyui-2
+#    # Same image as comfy; extends would otherwise build a second one.
+#    build: !reset null
+#    volumes:
+#      - ../ComfyData/user2/user:/workspace/ComfyUI/user
+#      - ../ComfyData/user2/input:/workspace/ComfyUI/input
+#      - ../ComfyData/user2/output:/workspace/ComfyUI/output
+#      - ./cache/comfyui-2:/workspace/cache/serve
+#    depends_on:
+#      comfy-folders:
+#        condition: service_completed_successfully
+#
+#  comfy-folders:
+#    environment:
+#      COMFY_CACHE_NAMES: comfyui comfyui-2
+#    volumes:
+#      - ../ComfyData/user2/user:/prepare/user2
+#      - ../ComfyData/user2/input:/prepare/input2
+#      - ../ComfyData/user2/output:/prepare/output2
+#
+#  gateway:
+#    ports:
+#      - "${COMFY_HOST_BIND:-127.0.0.1}:8189:8189"
+#
+# Needs Docker Compose 2.24 or newer (for !reset).

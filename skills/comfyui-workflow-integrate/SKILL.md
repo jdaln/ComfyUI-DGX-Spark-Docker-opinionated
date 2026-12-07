@@ -17,14 +17,19 @@ This skill is the step-by-step onboarding checklist.
   locked container (`scripts/tools/locked_run.sh`: no capabilities, read-only
   root, no network unless fetching, read-only mounts, only `-e HF_TOKEN`, never
   `--env-file .env`). Edit files with the editor tools, not host Python.
+- **Nothing downloads at run time.** The `comfyui` container (serve) has no
+  route out, runs with Hugging Face offline and gets no `HF_TOKEN`. Only the
+  setup (`docker compose --profile setup run --rm comfy-setup`) fetches models,
+  and only what the profiles and the templates' `properties.models` name.
+  Its output is the download log.
 - **Fetch from containers.** The host resolves the Hub to IPv6 and has no IPv6
   route, so host `curl`/`urllib` time out while containers work.
   `scripts/tools/hf_repo.py` lists a repository (revision, gating, every file
   with size and sha256); `scripts/tools/hf_fetch.py` downloads at a pinned
   revision and keeps a file only after its sha256 matches.
-- **Do not work from inside `custom_nodes/`.** Claude Code then creates
-  `custom_nodes/.claude/`, and ComfyUI logs an import failure for it on every
-  start. Stay at the repo root and use paths.
+- **Do not work from inside `custom_nodes/`.** A session started there creates a
+  settings folder in `custom_nodes/`, and ComfyUI logs an import failure for it
+  on every start. Stay at the repo root and use paths.
 - **One GPU job at a time**, under the memory guard
   (`scripts/tools/mem_guard.sh`); CPU and GPU share one memory pool here.
 
@@ -73,8 +78,9 @@ cherry-picking.
 
 After any core or torch bump, check the CPU purge. The templates pack's
 `cpu_memory.py` calls a function torch does not export (mimalloc's collect, in
-`libc10.so`) and reads ComfyUI's prompt queue. Restart and read the log: it
-must say `cpu-purge: mimalloc <version> found`, and must not later say
+`libc10.so`) and reads ComfyUI's prompt queue. Restart and read the log (it
+needs `DOCKER_LOG_DRIVER=local` in `.env` and a recreate; the default keeps no
+logs): it must say `cpu-purge: mimalloc <version> found`, and must not later say
 `cannot read the prompt queue`. Then run HeartMuLa once and confirm the
 server's `RssAnon` drops back near 2 GiB a minute after it finishes:
 
@@ -98,10 +104,12 @@ grep -rn 'YOUR_ENCODER' ComfyUI/comfy/text_encoders/*.py ComfyUI/comfy/sd.py
 
 **Is the repo gated?** `gated: auto` on the Hugging Face API means *approval is
 instant*, not that it is skipped — the licence still has to be accepted once by
-the token's account. Probe before starting a multi-gigabyte download:
+the token's account. Probe before starting a multi-gigabyte download. ComfyUI
+has no route out and no token, so probe from a one-off container (with
+`HF_TOKEN` exported in your shell):
 
 ```bash
-docker exec -i comfyui python3 -c "
+scripts/tools/locked_run.sh --net --env HF_TOKEN hf-probe -- python3 -c "
 import os, urllib.request, urllib.error
 req = urllib.request.Request('https://huggingface.co/ORG/REPO/resolve/main/SMALL_FILE', method='HEAD')
 req.add_header('Authorization', f\"Bearer {os.environ.get('HF_TOKEN','')}\")
@@ -172,9 +180,12 @@ Patterns that keep coming back:
 - **Nodes that fetch their own weights** (Voice Isolator, Separate Two
   Speakers) take no model widget, so `properties.models` cannot drive them:
   pin the revision and check the sha256 in the node, and give the file a
-  profile group as well.
+  profile group as well. ComfyUI is offline, so without that group the node
+  fails at first use.
 - **Changing the bootstrap or the entrypoint.** Both are baked into the image:
-  `docker compose build comfy`, then `docker compose up -d --no-deps comfy`.
+  `docker compose build comfy`, then the setup if the change touches it
+  (`docker compose --profile setup run --rm comfy-setup`), then
+  `docker compose up -d`.
   Test a bootstrap change offline first by running its spec emitter on the
   template pack with the old and the new script and diffing the two lists.
 
@@ -225,7 +236,7 @@ model:
   `validate_manifest.py` rejects the template.
 - **Adapt the pack's current example, not the installed copy.** A fresh
   install clones the latest pack, but a pack directory without its own `.git`
-  never updates (the entrypoint warns `has no .git of its own`). One such
+  never updates (the setup warns `has no .git of its own`). One such
   ComfyUI-LTXVideo copy had sat two months behind; its HDR example
   predated a rewrite of `LTXVHDRDecodePostprocess`, and its LipDub example had
   become Dub-It upstream. Compare with the upstream repository before copying,
@@ -314,22 +325,22 @@ Fix everything it reports: unknown profile/group references, dangling
 symlink targets, node types no installed custom-node pack provides, lane
 workflows whose models the profile doesn't actually provision. It checks only
 the node packs git tracks (or new, unignored files), so the packs the
-entrypoint cloned into `custom_nodes/` on this machine do not count; before
+setup cloned into `custom_nodes/` on this machine do not count; before
 that, a working tree reported about 1,600 false problems.
 
 ## 5. Bring up, provision, and run for real
 
+The harness is mounted read-only in the container at
+`/workspace/scripts/smoke`; `docker cp` does not work (read-only root, `/tmp`
+in RAM).
+
 ```bash
-docker compose up -d          # recreate if .env changed
-docker logs -f comfyui         # watch the download; server starts after it finishes
+docker compose --profile setup run --rm comfy-setup   # the download; watch its output
+docker compose up -d                                  # recreate if .env changed
 
-docker cp scripts/smoke/wf_smoke.py   comfyui:/tmp/wf_smoke.py
-docker cp scripts/smoke/run_lanes.py  comfyui:/tmp/run_lanes.py
-docker cp scripts/smoke/lanes.json    comfyui:/tmp/lanes.json
-docker cp scripts/smoke/audit_refs.py comfyui:/tmp/audit_refs.py
-
-docker exec comfyui python3 -u /tmp/run_lanes.py my-new-profile
-docker exec comfyui python3 /tmp/audit_refs.py my-new-profile
+docker exec comfyui python3 -u /workspace/scripts/smoke/run_lanes.py my-new-profile
+docker exec comfyui cat /tmp/lane_report.json
+docker exec comfyui python3 /workspace/scripts/smoke/audit_refs.py my-new-profile
 ```
 
 Both must pass. A passing lane alone is not sufficient proof — `audit_refs.py`

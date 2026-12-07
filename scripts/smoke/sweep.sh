@@ -33,11 +33,8 @@ q = json.loads(urllib.request.urlopen('http://127.0.0.1:8188/queue', timeout=30)
 print(len(q['queue_running']) + len(q['queue_pending']))" 2>/dev/null
 }
 
-stage() {
-    for f in wf_smoke.py run_lanes.py lanes.json audit_refs.py contact_sheet.py; do
-        docker cp "$SMOKE/$f" comfyui:/tmp/
-    done
-}
+# The harness is mounted read-only. /tmp in the container is RAM: files move with docker exec.
+IN=/workspace/scripts/smoke
 
 if [ "${1:-}" != "--supervise" ]; then
     if pgrep -f "sweep.sh --supervise" >/dev/null; then
@@ -74,10 +71,9 @@ gate=()
 [ -n "${LANE_MIN_AVAILABLE_GIB:-}" ] && gate+=(-e "LANE_MIN_AVAILABLE_GIB=$LANE_MIN_AVAILABLE_GIB")
 [ -n "${LANE_GATE_WAIT_S:-}" ] && gate+=(-e "LANE_GATE_WAIT_S=$LANE_GATE_WAIT_S")
 for attempt in $(seq 0 "$restarts"); do
-    stage
     docker exec comfyui rm -f /tmp/lane_report.json
-    docker exec "${gate[@]}" comfyui python3 -u /tmp/run_lanes.py "${remaining[@]}" | tee "$OUT/run.$attempt.log"
-    docker cp comfyui:/tmp/lane_report.json "$OUT/lane_report.$attempt.json"
+    docker exec "${gate[@]}" comfyui python3 -u $IN/run_lanes.py "${remaining[@]}" | tee "$OUT/run.$attempt.log"
+    docker exec comfyui cat /tmp/lane_report.json > "$OUT/lane_report.$attempt.json"
     stopped=$(grep -o 'STOP: .* before [^ ,]*' "$OUT/run.$attempt.log" | sed 's/.* before //')
     [ -n "$stopped" ] || break
     [ "$attempt" -lt "$restarts" ] || break
@@ -106,8 +102,8 @@ hollow = [p for p, v in merged.items() if v["status"] == "PASS" and v.get("hollo
 if hollow:
     print(f"{len(hollow)} of the passes are hollow (stand-in inputs or values): {', '.join(hollow)}")
 EOF
-docker cp "$OUT/lane_report.json" comfyui:/tmp/sweep_report.json
-docker exec comfyui python3 /tmp/audit_refs.py "${ran[@]}" > "$OUT/audit.log" 2>&1
-docker exec comfyui python3 /tmp/contact_sheet.py /tmp/sweep_sheet.jpg --report /tmp/sweep_report.json > "$OUT/sheet.log" 2>&1
-docker cp comfyui:/tmp/sweep_sheet.jpg "$OUT/sheet.jpg" 2>/dev/null
+docker exec -i comfyui sh -c "cat > /tmp/sweep_report.json" < "$OUT/lane_report.json"
+docker exec comfyui python3 $IN/audit_refs.py "${ran[@]}" > "$OUT/audit.log" 2>&1
+docker exec comfyui python3 $IN/contact_sheet.py /tmp/sweep_sheet.jpg --report /tmp/sweep_report.json > "$OUT/sheet.log" 2>&1
+docker exec comfyui cat /tmp/sweep_sheet.jpg > "$OUT/sheet.jpg" 2>/dev/null || rm -f "$OUT/sheet.jpg"
 echo done > "$OUT/finished"

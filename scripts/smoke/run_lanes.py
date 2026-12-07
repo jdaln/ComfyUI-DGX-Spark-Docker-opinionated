@@ -87,7 +87,8 @@ def sample(lows, done):
         done.wait(10)
 
 
-lanes = json.load(open('/tmp/lanes.json'))['lanes']
+HERE = os.path.dirname(os.path.abspath(__file__))
+lanes = json.load(open(os.path.join(HERE, 'lanes.json')))['lanes']
 only = sys.argv[1:] if len(sys.argv) > 1 else None
 report = {}
 for lane in lanes:
@@ -100,7 +101,7 @@ for lane in lanes:
     free_models()
     if not wait_for_memory(prof):
         break
-    cmd = ['python3', '/tmp/wf_smoke.py', wf, str(lane_timeout)]
+    cmd = ['python3', os.path.join(HERE, 'wf_smoke.py'), wf, str(lane_timeout)]
     if lane_subs or lane_timeout != 1800:
         cmd.append(json.dumps(lane_subs or {}))
     lows, done = {}, threading.Event()

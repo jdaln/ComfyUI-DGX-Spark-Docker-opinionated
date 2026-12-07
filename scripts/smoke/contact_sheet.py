@@ -6,9 +6,8 @@ run_lanes.py report wrote, labelled with the lane. Files can also be given
 directly. Videos show their middle frame; transparency shows over magenta.
 Audio is skipped; see audio_check.py.
 
-    docker cp scripts/smoke/contact_sheet.py comfyui:/tmp/
-    docker exec comfyui python3 /tmp/contact_sheet.py /tmp/sheet.jpg --report /tmp/lane_report.json
-    docker cp comfyui:/tmp/sheet.jpg .
+    docker exec comfyui python3 /workspace/scripts/smoke/contact_sheet.py /tmp/sheet.jpg --report /tmp/lane_report.json
+    docker exec comfyui cat /tmp/sheet.jpg > sheet.jpg
 """
 import argparse
 import ast

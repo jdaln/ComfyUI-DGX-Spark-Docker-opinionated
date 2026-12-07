@@ -1,26 +1,154 @@
+# Services (docs/security.md):
+#   comfy-setup    one-off: packages, node packs, patches, models. Only one with internet.
+#                  docker compose --profile setup run --rm comfy-setup
+#   comfy-folders  before every start: input, output, user and caches to uid 65532.
+#   comfy          ComfyUI (comfyui): uid 65532, no route out, code and models read-only.
+#   gateway        nginx, the only published port.
+# Second instance (comfyui-2): docker-compose.override.yml.example.
+
+x-serve-env: &serve-env
+  NVIDIA_VISIBLE_DEVICES: all
+  NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+  CUDA_CACHE_MAXSIZE: "4294967296"
+  NCCL_P2P_DISABLE: "1"
+  # The uid has no passwd entry; Torch asks for a user name.
+  USER: comfy
+  HOME: /home/comfy
+  # No downloads at run time.
+  HF_HOME: /workspace/cache/huggingface
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  # Compiled code in this container's cache folder. Setup compiles the .pyc files.
+  COMFY_CACHE_DIR: /workspace/cache/serve
+  TRITON_CACHE_DIR: /workspace/cache/serve/triton
+  TORCHINDUCTOR_CACHE_DIR: /workspace/cache/serve/inductor
+  NUMBA_CACHE_DIR: /workspace/cache/serve/numba
+  CUDA_CACHE_PATH: /workspace/cache/serve/nv
+  YOLO_CONFIG_DIR: /workspace/cache/serve/ultralytics
+  PYTHONDONTWRITEBYTECODE: "1"
+  # Usage reporting off: the Hugging Face libraries, Gradio's analytics and
+  # Albumentations' update check. Ultralytics has no variable for it;
+  # entrypoint.sh switches it off in its settings file.
+  DO_NOT_TRACK: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  GRADIO_ANALYTICS_ENABLED: "False"
+  NO_ALBUMENTATIONS_UPDATE: "1"
+  # Settings from .env, by name. No HF_TOKEN.
+  COMFY_ASSET_PROFILES: ${COMFY_ASSET_PROFILES:-}
+  COMFY_CUSTOM_NODE_MODULES_ALLOWLIST: ${COMFY_CUSTOM_NODE_MODULES_ALLOWLIST:-true}
+  COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_ALLOWLIST: ${COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_ALLOWLIST:-ComfyUI-WanVideoWrapper,ComfyUI-KJNodes,ComfyUI-WanAnimatePreprocess,ComfyUI-qwenmultiangle,ComfyUI-DGX-Spark-Templates,ComfyUI-MiniMaxH3-Easy}
+  COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_CATEGORIES: ${COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_CATEGORIES-/workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/template_categories.json}
+  COMFY_CMDLINE_EXTRA: ${COMFY_CMDLINE_EXTRA:---bf16-unet --bf16-vae --bf16-text-enc --use-sage-attention}
+  COMFY_MAX_UPLOAD_MB: ${COMFY_MAX_UPLOAD_MB:-8192}
+  COMFY_IDLE_UNLOAD_MINUTES: ${COMFY_IDLE_UNLOAD_MINUTES:-60}
+  COMFY_IDLE_UNLOAD_POLL_SECONDS: ${COMFY_IDLE_UNLOAD_POLL_SECONDS:-60}
+  COMFY_CPU_PURGE_IDLE_SECONDS: ${COMFY_CPU_PURGE_IDLE_SECONDS:-60}
+  DISABLE_ALL_CUSTOM_NODES: ${DISABLE_ALL_CUSTOM_NODES:-true}
+  COMFY_NODE_WHITELIST: ${COMFY_NODE_WHITELIST:-}
+  COMFY_NODE_BLACKLIST: ${COMFY_NODE_BLACKLIST:-}
+  COMFY_SERVE_SKIP_NODES: ${COMFY_SERVE_SKIP_NODES-ComfyUI-Manager}
+
 services:
   comfy:
     build: .
+    image: comfyui-dgx-spark-docker-opinionated-comfy
     container_name: comfyui
-    # Comes back after a reboot or a crash. `docker compose stop` keeps it down.
+    command: ["serve"]
+    # Back after a reboot or crash. `docker compose stop` keeps it down.
     restart: unless-stopped
-    user: "${UID}:${GID}"
-    # Runs as your user and needs no Linux capabilities. no-new-privileges
-    # also blocks setuid programs inside the image.
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    init: true
+    # No account on the host.
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    # Scratch and previews (/tmp/comfy) in RAM. HOME allows exec for library caches.
+    tmpfs:
+      - /tmp:noexec,nosuid,size=${COMFY_TMP_SIZE:-16g}
+      - /home/comfy:exec,nosuid,size=2g,uid=65532,gid=65532,mode=0700
     shm_size: "${COMFY_SHM_SIZE:-16g}"
     ulimits:
       memlock: -1
       stack: 67108864
       # no core dumps: one crash of a loaded ComfyUI writes 20 to 30 GB
       core: 0
-    ports:
-      - "${COMFY_HOST_BIND:-127.0.0.1}:${COMFY_PORT:-8188}:${COMFY_PORT:-8188}"
+    # Internal network: no route out.
+    networks: [comfy_internal]
     volumes:
-#     inner data, be careful not to wipe it with git clean. but it is not very important and can be reinited
+      # Read-only. comfy-setup writes these.
+      - ./venv:/workspace/venv:ro
+      - ./ComfyUI:/workspace/ComfyUI:ro
+      - ./custom_nodes:/workspace/ComfyUI/custom_nodes:ro
+      - ./hf_cache:/workspace/cache/huggingface:ro
+      - ./asset-profiles.json:/workspace/asset-profiles.json:ro
+      - ../ComfyData/models:/workspace/ComfyUI/models:ro
+      # Smoke harness for docker exec (docs/verifying.md).
+      - ./scripts/smoke:/workspace/scripts/smoke:ro
+      # Writable, owned by uid 65532.
+      - ../ComfyData/user:/workspace/ComfyUI/user
+      - ../ComfyData/input:/workspace/ComfyUI/input
+      - ../ComfyData/output:/workspace/ComfyUI/output
+      - ./cache/comfyui:/workspace/cache/serve
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      <<: *serve-env
+      COMFY_PORT: "8188"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8188/ >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10m
+    # No logs unless DOCKER_LOG_DRIVER is set (local while testing).
+    logging:
+      driver: ${DOCKER_LOG_DRIVER:-none}
+    working_dir: /workspace
+    depends_on:
+      comfy-folders:
+        condition: service_completed_successfully
+
+  comfy-folders:
+    image: comfyui-dgx-spark-docker-opinionated-comfy
+    command: ["folders"]
+    # Built by comfy, never pulled.
+    pull_policy: never
+    # Root for chown only.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    network_mode: none
+    restart: "no"
+    environment:
+      CACHE_MAX_AGE_DAYS: ${CACHE_MAX_AGE_DAYS:-14}
+      # Cache folders under ./cache/, one per ComfyUI container.
+      COMFY_CACHE_NAMES: comfyui
+    volumes:
+      - ../ComfyData/user:/prepare/user
+      - ../ComfyData/input:/prepare/input
+      - ../ComfyData/output:/prepare/output
+      - ./cache:/cache
+    logging:
+      driver: ${DOCKER_LOG_DRIVER:-none}
+
+  comfy-setup:
+    image: comfyui-dgx-spark-docker-opinionated-comfy
+    profiles: [setup]
+    command: ["setup"]
+    pull_policy: never
+    # Your uid: installed files are yours.
+    user: "${UID:-1000}:${GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Default network, with internet.
+    volumes:
       - ./venv:/workspace/venv
       - ./pip_cache:/workspace/pip_cache
       - ./hf_cache:/workspace/cache/huggingface
@@ -30,54 +158,58 @@ services:
       - ./custom_nodes:/workspace/ComfyUI/custom_nodes
       - ./SelfBuiltWheels:/workspace/SelfBuiltWheels
       - ./constraints.txt:/workspace/constraints.txt:ro
-
-#     comfy user data: models, templates, input and output. stored separately to protect from accidental deletion
       - ../ComfyData/models:/workspace/ComfyUI/models
-      - ../ComfyData/user:/workspace/ComfyUI/user
-      - ../ComfyData/input:/workspace/ComfyUI/input
-      - ../ComfyData/output:/workspace/ComfyUI/output
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    env_file:
+      - path: .env
+        required: false
     environment:
-      NVIDIA_VISIBLE_DEVICES: all
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
-      CUDA_CACHE_MAXSIZE: "4294967296"
-      NCCL_P2P_DISABLE: "1"
       HF_HOME: /workspace/cache/huggingface
       PIP_CACHE_DIR: /workspace/pip_cache
       PIP_CONSTRAINT: /workspace/constraints.txt
       YOLO_CONFIG_DIR: /workspace/cache/ultralytics
-      # Usage reporting off: the Hugging Face libraries, Gradio's analytics and
-      # Albumentations' update check. Ultralytics has no variable for it;
-      # entrypoint.sh switches it off in its settings file.
       DO_NOT_TRACK: "1"
       HF_HUB_DISABLE_TELEMETRY: "1"
-      GRADIO_ANALYTICS_ENABLED: "False"
-      NO_ALBUMENTATIONS_UPDATE: "1"
       COMFY_ASSET_PROFILES: ${COMFY_ASSET_PROFILES:-}
       COMFY_CUSTOM_NODE_MODULES_ALLOWLIST: ${COMFY_CUSTOM_NODE_MODULES_ALLOWLIST:-true}
       COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_ALLOWLIST: ${COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_ALLOWLIST:-ComfyUI-WanVideoWrapper,ComfyUI-KJNodes,ComfyUI-WanAnimatePreprocess,ComfyUI-qwenmultiangle,ComfyUI-DGX-Spark-Templates,ComfyUI-MiniMaxH3-Easy}
-      COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_CATEGORIES: ${COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_CATEGORIES-/workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/template_categories.json}
-      COMFY_PORT: ${COMFY_PORT:-8188}
-      COMFY_CMDLINE_EXTRA: ${COMFY_CMDLINE_EXTRA:---bf16-unet --bf16-vae --bf16-text-enc --use-sage-attention}
-      COMFY_IDLE_UNLOAD_MINUTES: ${COMFY_IDLE_UNLOAD_MINUTES:-60}
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "curl -fsS http://localhost:${COMFY_PORT:-8188}/ >/dev/null || pgrep -af 'curl .* /workspace/ComfyUI/models/.*\\.part|wget .* /workspace/ComfyUI/models/' >/dev/null",
-        ]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30m
-    env_file:
-      - .env
     working_dir: /workspace
     tty: true
-    stdin_open: true
+
+  gateway:
+    image: nginx:1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+    container_name: comfyui-gateway
+    entrypoint: ["sh", "/etc/nginx/comfy/start.sh"]
+    restart: unless-stopped
+    # No account on the host. Pid file and temp in RAM.
+    user: "65533:65533"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=1m,uid=65533,gid=65533
+      - /var/cache/nginx:noexec,nosuid,size=16m,uid=65533,gid=65533
+      - /run:noexec,nosuid,size=1m,uid=65533,gid=65533
+    volumes:
+      - ./gateway:/etc/nginx/comfy:ro
+    environment:
+      # Allowed Host names. Add the LAN name or address when COMFY_HOST_BIND opens the port.
+      COMFY_GATEWAY_HOSTS: ${COMFY_GATEWAY_HOSTS:-localhost 127.0.0.1 host.docker.internal}
+    ports:
+      - "${COMFY_HOST_BIND:-127.0.0.1}:${COMFY_PORT:-8188}:8188"
+    networks: [comfy_internal, comfy_edge]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --header 'Host: localhost' http://127.0.0.1:8188/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: ${DOCKER_LOG_DRIVER:-none}
+    depends_on:
+      comfy:
+        condition: service_started
+
+networks:
+  # No route out.
+  comfy_internal:
+    internal: true
+  comfy_edge: {}

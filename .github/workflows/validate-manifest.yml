@@ -29,3 +29,8 @@ jobs:
 
       - name: Validate manifest, templates and lanes
         run: python3 scripts/smoke/validate_manifest.py
+
+      # The containers' hardening (docs/security.md): users, capabilities, read-only
+      # mounts, no route out, no logs, the gateway's Host check.
+      - name: Validate container hardening
+        run: scripts/smoke/validate_compose.sh

@@ -7,7 +7,7 @@ The runtime target is set in two places and both must agree:
 | Where | What |
 | --- | --- |
 | `constraints.txt` | `torch==2.10.0+cu130`, `torchvision==0.25.0+cu130`, `torchaudio==2.10.0+cu130` |
-| `entrypoint.sh` | installs from `https://download.pytorch.org/whl/cu130` on every start |
+| `entrypoint.sh` | the setup installs from `https://download.pytorch.org/whl/cu130` on every run |
 
 `constraints.txt` is mounted read-only and exported as `PIP_CONSTRAINT`, so it
 also holds every custom node's dependency resolution to the same torch build.
@@ -16,14 +16,14 @@ Change the version in both files, then rebuild the ABI-sensitive wheels below.
 `constraints.txt` also holds `protobuf<5`. mediapipe 0.10 (comfyui_controlnet_aux)
 needs protobuf 4 and ComfyUI-RMBG below 6, while the newest Google client
 libraries of ComfyUI_Fill-Nodes need 5.29 or later. Each node pack's
-requirements are installed on their own, so without the pin every start upgraded
+requirements are installed on their own, so without the pin every setup run upgraded
 protobuf to 7 and then downgraded it again. With it pip keeps google-api-core at
 2.30.x, which accepts protobuf 4. Drop the pin once mediapipe accepts protobuf 5.
 
 A torch bump also needs a look at `cpu_memory.py` in the templates pack. It
 calls mimalloc inside `libc10.so` through the library's symbol table, which a
-new build can change. The startup log must still read `cpu-purge: mimalloc
-<version> found`; `disabled` means the build dropped mimalloc or its symbols,
+new build can change. The startup log (`docker logs comfyui`, with
+`DOCKER_LOG_DRIVER=local`) must still read `cpu-purge: mimalloc <version> found`; `disabled` means the build dropped mimalloc or its symbols,
 and freed CPU memory then stays until a restart. Check it with one HeartMuLa
 run: a minute after it ends, the server's `RssAnon` should be back near 2 GiB.
 Once PyTorch ships an API that releases allocator memory
@@ -37,10 +37,10 @@ The image needs five wheels that have no upstream build for CUDA 13.0 on Python
 
 | Wheel | Built where | Installed |
 | --- | --- | --- |
-| flash-attn, flash-attn 3 | `DGX-Spark-WheelsBuilder`, or from source in `Dockerfile` | every start |
+| flash-attn, flash-attn 3 | `DGX-Spark-WheelsBuilder`, or from source in `Dockerfile` | every setup run |
 | onnxruntime-gpu | same | after custom node dependencies, so nothing reinstalls the CPU build over it |
-| SageAttention | same | only when `COMFY_CMDLINE_EXTRA` contains `--use-sage-attention` |
-| decord | built in `Dockerfile` from a fork with FFmpeg 7 fixes | every start |
+| SageAttention | same | every setup run; ComfyUI starts without `--use-sage-attention` when it is missing |
+| decord | built in `Dockerfile` from a fork with FFmpeg 7 fixes | every setup run |
 | comfy-aimdo | committed under `SelfBuiltWheels/` | only when `FORCE_LOCAL_COMFY_AIMDO=true` |
 
 `Dockerfile` copies `DGX-Spark-WheelsBuilder/Wheels/` into the image and prefers
@@ -49,7 +49,7 @@ source only when none is usable. A clone without `git-lfs` gets LFS pointers
 instead of wheels, which triggers that fallback and adds well over half an hour
 to the build.
 
-The container also copies whatever it installed into `SelfBuiltWheels/` on the
+The setup also copies whatever it installed into `SelfBuiltWheels/` on the
 host, so you always have the artifacts a working container was built from. A
 wheel already there under the same name, such as a committed one, is left as it
 is; a different build of it goes to `SelfBuiltWheels/from-image/`, which git
@@ -59,7 +59,9 @@ Rebuild after a torch bump or any major dependency change:
 
 ```bash
 ./DGX-Spark-WheelsBuilder/export_wheels.sh   # writes DGX-Spark-WheelsBuilder/Wheels/
-docker compose build --no-cache              # also rebuilds decord, which lives in the image
+docker compose build --no-cache comfy        # also rebuilds decord, which lives in the image
+docker compose --profile setup run --rm comfy-setup
+docker compose up -d
 ```
 
 `export_wheels.sh` needs Docker `buildx`. Override the image tag with
@@ -80,11 +82,11 @@ upstream's script. It adds about 4 minutes to the build. To move the pin, change
 files are AtomicChat's conversion, pinned to a revision in `asset-profiles.json`;
 a new runtime can need newer files, so move both together.
 
-## Startup patches
+## Patches
 
-`entrypoint.sh` applies every patch in `patches/` on each start. A patch whose
-content is already present is skipped. A patch that no longer fits logs a
-warning and is skipped, costing only its own feature, never startup.
+The setup applies every patch in `patches/` on each run. A patch whose content
+is already present is skipped. A patch that no longer fits prints a warning and
+is skipped, costing only its own feature, never the setup.
 
 | Patch | Target | What it adds |
 | --- | --- | --- |
@@ -132,9 +134,12 @@ After a bump:
    It also fails when a blueprint changed under one of the templates that wrap
    it; rebuild them with `python3 scripts/build_blueprint_templates.py` and
    re-run their lanes.
-2. `docker compose build --no-cache && docker compose up -d`, then read the log
-   for patches that no longer apply, for custom nodes that fail to import, and
-   for the `cpu-purge:` line described under [PyTorch pin](#pytorch-pin).
+2. `docker compose build --no-cache comfy`, then
+   `docker compose --profile setup run --rm comfy-setup` and read its output for
+   patches that no longer apply. Set `DOCKER_LOG_DRIVER=local` in `.env`,
+   `docker compose up -d`, and read `docker logs comfyui` for custom nodes that
+   fail to import and for the `cpu-purge:` line described under
+   [PyTorch pin](#pytorch-pin).
 3. Re-run the lanes for the profiles you use. `scripts/smoke/sweep.sh` runs
    them unattended, one at a time. See [verifying.md](verifying.md).
 
@@ -148,6 +153,7 @@ Rebuild the Python environment, keeping models:
 ```bash
 docker compose down
 rm -rf venv/* pip_cache/*
+docker compose --profile setup run --rm comfy-setup
 docker compose up -d
 ```
 
@@ -157,8 +163,15 @@ Clear the download caches:
 rm -rf hf_cache/* ultralytics_cache/*
 ```
 
-Delete models, saved workflows, inputs and outputs. This is not recoverable:
+The compiled-code caches in `./cache/<container>/` belong to uid 65532 and are
+cleared on their own once older than `CACHE_MAX_AGE_DAYS`. To clear them now,
+see [security.md](security.md#caches).
+
+Delete models, saved workflows, inputs and outputs. This is not recoverable.
+Saved workflows, inputs and outputs belong to uid 65532, so remove those with
+`comfy_files.sh`:
 
 ```bash
-rm -rf ../ComfyData/*
+scripts/tools/comfy_files.sh rm input/<name> output/<name> user/<name>
+rm -rf ../ComfyData/models/*
 ```

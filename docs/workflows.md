@@ -25,11 +25,11 @@ hand instead: `vibevoice-large`, `heartmula-transcribe` and
    download once, so two profiles usually cost far less than the sum of their
    sizes.
 
-2. Start the stack. Models download on first boot, before the server starts:
+2. Run the setup, which downloads the models, then start the stack:
 
    ```bash
+   docker compose --profile setup run --rm comfy-setup
    docker compose up -d
-   docker logs -f comfyui
    ```
 
 3. Open <http://localhost:8188> and load the workflow named in the table:

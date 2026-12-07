@@ -6,8 +6,7 @@ gives back the workflow's lyrics, the vocals are real. Needs the
 heartmula-transcribe profile on disk. It queues one small prompt per file, so
 run it only when nothing else is running, like any other GPU job.
 
-    docker cp scripts/smoke/transcribe_lyrics.py comfyui:/tmp/
-    docker exec comfyui python3 /tmp/transcribe_lyrics.py audio/YuE2_00001.flac [more ...]
+    docker exec comfyui python3 /workspace/scripts/smoke/transcribe_lyrics.py audio/YuE2_00001.flac [more ...]
 
 Paths are relative to ComfyUI/output/. Free the models afterwards (POST /free).
 """

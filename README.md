@@ -12,10 +12,13 @@ the rest. If you like it, PRs are very welcome. Forked from this original work:
   onnxruntime-gpu, SageAttention and decord. No upstream release covers CUDA
   13.0 on Python 3.12 and arm64, so the repo builds and commits its own rather
   than compiling them on every machine.
-- **33 custom node packs**, cloned at startup from
+- **33 custom node packs**, cloned by the setup from
   [`custom_nodes/custom_nodes.txt`](custom_nodes/custom_nodes.txt).
-- **122 asset profiles.** Name one in `.env` and the container downloads every
-  model that workflow needs before it starts.
+- **122 asset profiles.** Name one in `.env` and the setup downloads every
+  model that workflow needs.
+- **Locked-down containers.** ComfyUI runs as a uid with no host account, with
+  code and models read-only and no route to the internet; only the setup
+  downloads. See [docs/security.md](docs/security.md).
 - **85 bundled templates**, for models ComfyUI ships no template for and for
   variants of ones it does: Krea 2, Ideogram 4, Mage-Flow, MiniMax H3,
   HeartMuLa, VibeVoice, YuE2, MuScriptor, the LTX-2.3 task LoRAs, LTX-2.5
@@ -66,12 +69,12 @@ mkdir -p ../ComfyData/{models,user,input,output}
 cp .env.example .env
 ```
 
-Set `UID` and `GID` to your own (`id -u`, `id -g`). Everything else has a
-working default. See [docs/configuration.md](docs/configuration.md) for the full
-variable list.
+Set `UID` and `GID` to your own (`id -u`, `id -g`); the setup installs and
+downloads as that user. Everything else has a working default. See
+[docs/configuration.md](docs/configuration.md) for the full variable list.
 
-Pick an asset profile now, so its models download during the first start instead
-of needing a second one. [docs/workflows.md](docs/workflows.md) lists them all;
+Pick an asset profile now, so its models download during the first setup instead
+of needing a second run. [docs/workflows.md](docs/workflows.md) lists them all;
 this one is a good starting point at 19 GB and about 20 seconds a render:
 
 ```dotenv
@@ -84,10 +87,10 @@ Gated repositories refuse downloads until a Hugging Face account accepts the
 licence on the repository page. Accept the ones you need and put that
 account's token in `.env` as `HF_TOKEN`. Approval is per repository.
 
-Bundled templates download their models at every start, profile or not, so a
-default setup needs all of these except Gemma and SAM 3D Body, which only the
-FAB template reads, on first use. A repository not accepted logs a warning and
-its templates stay without models.
+Bundled templates download their models at every setup run, profile or not, so
+a default setup needs all of these except Gemma and SAM 3D Body, which only the
+LTX 2.0 profiles and the FAB template's profile fetch. A repository not accepted makes the setup
+print a warning, and its templates stay without models.
 
 | Repository | Needed for | Licence |
 | --- | --- | --- |
@@ -113,27 +116,40 @@ repository ([docs/verifying.md](docs/verifying.md)).
 ### 4. Build
 
 ```bash
-docker compose build
+docker compose build comfy
 ```
 
-### 5. Start
+### 5. Set up
+
+```bash
+docker compose --profile setup run --rm comfy-setup
+```
+
+### 6. Start
 
 ```bash
 docker compose up -d
-docker logs -f comfyui
 ```
 
 ## First start
 
-The first run installs PyTorch and every custom node's dependencies into the
-mounted venv, then downloads the models of the bundled templates (about 713 GB,
-see [docs/models.md](docs/models.md#templates-that-download-without-a-profile))
-and of the profiles you selected. ComfyUI's
-HTTP server starts only after all of that finishes, so the port stays closed for
-a while and the healthcheck allows 30 minutes before it reports unhealthy. This
-is expected. Watch `docker logs -f comfyui` rather than the port.
+The setup installs PyTorch and every custom node's dependencies into the
+mounted venv, clones the node packs, applies the patches, then downloads the
+models of the bundled templates (about 713 GB, see
+[docs/models.md](docs/models.md#templates-that-download-without-a-profile)) and
+of the profiles you selected. Its output shows in your terminal. The first run
+takes long. Only the setup reaches the internet.
 
-Once the log shows the server listening, open <http://localhost:8188>.
+`docker compose up -d` then starts ComfyUI and the gateway in front of it.
+ComfyUI starts in about a minute. When `docker compose ps` shows `comfyui`
+healthy, open <http://localhost:8188>.
+
+Run the setup again after changing `COMFY_ASSET_PROFILES` or `UPDATE_DEPS`,
+after pulling this repository and after a rebuild, then `docker compose up -d`.
+
+The containers keep no logs by default. While building or testing, set
+`DOCKER_LOG_DRIVER=local` in `.env` and recreate them (`docker compose up -d`);
+`docker logs -f comfyui` then works.
 
 The container restarts after a reboot or a crash. `docker compose stop` keeps it
 down, also over reboots, until the next `docker compose up -d`.
@@ -142,10 +158,12 @@ down, also over reboots, until the next `docker compose up -d`.
 ## Reaching the UI from another machine
 
 The port binds to `127.0.0.1` by default. To expose it on the network, set in
-`.env`:
+`.env` the bind address, and add the name or address you will type in the
+browser to the Host names the gateway answers (any other gets 421):
 
 ```dotenv
 COMFY_HOST_BIND=0.0.0.0
+COMFY_GATEWAY_HOSTS="localhost 127.0.0.1 host.docker.internal spark.lan 192.168.1.20"
 ```
 
 ComfyUI has no authentication and its API can read and write files on the host
@@ -158,11 +176,11 @@ If you set `COMFY_ASSET_PROFILES=z-image-turbo-core` above, open the
 
 [docs/workflows.md](docs/workflows.md) lists every provisioned workflow with its
 profile name, disk cost and measured run time. To add one, put its profile in
-`.env` and recreate the container:
+`.env`, run the setup and recreate the containers:
 
 ```bash
-docker compose up -d          # recreates, so the new .env is read
-docker logs -f comfyui        # the models download before the server starts
+docker compose --profile setup run --rm comfy-setup   # downloads the models
+docker compose up -d                                  # recreates, so the new .env is read
 ```
 
 Profiles are comma-separated and share their common files, so two profiles
@@ -184,15 +202,17 @@ from
 | Path | What it is |
 | --- | --- |
 | `Dockerfile` | CUDA 13.0 image; prefers the committed wheels, builds from source when none fit |
-| `docker-compose.yml` | service definition, volumes, GPU reservation, healthcheck |
-| `entrypoint.sh` | runs on every start: venv, deps, custom nodes, patches, asset bootstrap |
+| `docker-compose.yml` | the setup, folders, ComfyUI and gateway services, volumes, GPU reservation, healthcheck |
+| `entrypoint.sh` | three modes: `setup` (venv, deps, custom nodes, patches, asset bootstrap), `folders` (hands input, output and user to the serving uid, clears old caches, before every start), `serve` (starts ComfyUI only) |
+| `gateway/` | nginx config for the gateway, the only container that publishes a port |
 | `.env.example` | template for `.env` |
-| `docker-compose.override.yml.example` | optional mount for an apps repository in `apps/` |
+| `docker-compose.override.yml.example` | optional mount for an apps repository in `apps/`, and a second instance on 8189 |
 | `constraints.txt` | the pinned torch / torchvision / torchaudio versions, and protobuf below 5 |
 | `asset-profiles.json` | the 122 profiles and the files each one downloads |
 | `scripts/bootstrap_comfy_assets.sh` | resolves and downloads those files |
-| `scripts/smoke/` | offline manifest validation and in-container smoke lanes |
-| `patches/` | startup patches applied to ComfyUI and to cloned node packs |
+| `scripts/smoke/` | offline manifest and compose validation, in-container smoke lanes |
+| `scripts/tools/comfy_files.sh` | removes, or copies out as you, files in input, output and user (owned by ComfyUI's uid) |
+| `patches/` | patches the setup applies to ComfyUI and to cloned node packs |
 | `custom_nodes/custom_nodes.txt` | the list of node repositories to clone |
 | `custom_nodes/ComfyUI-DGX-Spark-Templates/` | the 85 templates this repo bundles |
 | `DGX-Spark-WheelsBuilder/` | builds and exports the aarch64 wheels the image consumes |
@@ -209,6 +229,7 @@ from
 | [troubleshooting.md](docs/troubleshooting.md) | It failed, now what |
 | [verifying.md](docs/verifying.md) | Checking that a profile and its workflow actually work |
 | [maintenance.md](docs/maintenance.md) | Rebuilding wheels, bumping PyTorch and ComfyUI |
+| [security.md](docs/security.md) | How the containers are locked down, deleting your files, relaxing a container for a while |
 
 ## Credits
 

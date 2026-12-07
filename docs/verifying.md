@@ -7,6 +7,7 @@ output. The harness lives in [`scripts/smoke/`](../scripts/smoke).
 | Script | Runs | Needs models | Checks |
 | --- | --- | --- | --- |
 | `validate_manifest.py` | host, offline | no | manifest structure, dangling symlink targets, node types no installed pack provides, lane to profile mismatches, undeclared self-provisioning |
+| `validate_compose.sh` | host, offline, no GPU | no | the containers' hardening as `docker compose config` resolves it ([security.md](security.md)): uids, capabilities, read-only mounts, no route out, the gateway's Host check. Starts nothing |
 | `plan_downloads.py [profiles...]` | throwaway container | no | what the profiles would still download, gated repos the token cannot read, and whether the disk keeps a free margin |
 | `wf_smoke.py <workflow> <timeout> [subs]` | in container | yes | converts a UI workflow to an API prompt, expanding subgraphs, queues it and waits. The only script that executes a graph |
 | `run_lanes.py [profiles...]` | in container | yes | runs every `lanes.json` entry through `wf_smoke.py` one at a time behind a memory gate, writes `/tmp/lane_report.json` |
@@ -35,12 +36,19 @@ It also prints every file the bundled templates provision with no profile
 selected, which is the answer to "why is it downloading that".
 
 CI runs it on every push and pull request
-([`.github/workflows/validate-manifest.yml`](../.github/workflows/validate-manifest.yml)).
+([`.github/workflows/validate-manifest.yml`](../.github/workflows/validate-manifest.yml)),
+together with `validate_compose.sh`. Run that one too after changing
+`docker-compose.yml`, the override example, `entrypoint.sh` or `gateway/`; it
+needs `docker compose` and `jq`:
+
+```bash
+scripts/smoke/validate_compose.sh
+```
 
 Expect a difference between CI and your machine. CI has only the tracked
 template pack in `custom_nodes/`, so it reports only what this repo owns. Once
-the container has run, that directory also holds the 33 third-party packs cloned
-at startup, and the check audits their example workflows too. Those account for
+the setup has run, that directory also holds the 33 third-party packs it
+cloned, and the check audits their example workflows too. Those account for
 almost all of the output and are not yours to fix. Filter them out:
 
 ```bash
@@ -81,16 +89,14 @@ with the model folders mounted read-only, so the running one is untouched.
 
 ### Run the lanes
 
-`/tmp` is wiped on every container recreate, so stage the harness each time.
+The harness is mounted read-only in the container at
+`/workspace/scripts/smoke`, so it is always the checkout's current copy.
+`run_lanes.py` reads `lanes.json` and `wf_smoke.py` beside it. `docker cp` does
+not work here: the container's root is read-only and its `/tmp` is in RAM.
 
 ```bash
+docker compose --profile setup run --rm comfy-setup   # the models download here
 docker compose up -d
-docker logs -f comfyui        # the server starts after asset bootstrap finishes
-
-docker cp scripts/smoke/wf_smoke.py   comfyui:/tmp/wf_smoke.py
-docker cp scripts/smoke/run_lanes.py  comfyui:/tmp/run_lanes.py
-docker cp scripts/smoke/lanes.json    comfyui:/tmp/lanes.json
-docker cp scripts/smoke/audit_refs.py comfyui:/tmp/audit_refs.py
 
 # clear stale queued prompts from an earlier run
 docker exec comfyui python3 -c "
@@ -99,8 +105,8 @@ req = urllib.request.Request('http://127.0.0.1:8188/queue', data=json.dumps({'cl
 urllib.request.urlopen(req, timeout=30).read()"
 
 # all lanes, or name profiles to run a subset
-docker exec comfyui python3 -u /tmp/run_lanes.py
-docker exec comfyui python3 -u /tmp/run_lanes.py krea-2-turbo ideogram-4
+docker exec comfyui python3 -u /workspace/scripts/smoke/run_lanes.py
+docker exec comfyui python3 -u /workspace/scripts/smoke/run_lanes.py krea-2-turbo ideogram-4
 docker exec comfyui cat /tmp/lane_report.json
 ```
 
@@ -135,7 +141,7 @@ substitution, so a user opening the same workflow could still see a missing
 model. Run the audit too:
 
 ```bash
-docker exec comfyui python3 /tmp/audit_refs.py krea-2-turbo ideogram-4
+docker exec comfyui python3 /workspace/scripts/smoke/audit_refs.py krea-2-turbo ideogram-4
 ```
 
 The same goes for inputs. When a lane ran on something the workflow doesn't
@@ -156,37 +162,44 @@ docker exec comfyui bash -lc "ls -lt /workspace/ComfyUI/output | head"
 `audio_check.py` separates music from noise: spectral flatness near 0.5 is
 noise, while the music and song outputs here read 1e-3 and below. For songs,
 `transcribe_lyrics.py` gives back the sung lyrics; if they match the workflow's,
-the vocals are real words. Copy the scripts in like the rest of the harness.
+the vocals are real words. Run them from `/workspace/scripts/smoke` like the
+rest of the harness.
 
 When you change `wf_smoke.py`, check what it does to every lane before running
-any of them:
+any of them. Send the committed copy in, and compare it with the mounted one:
 
 ```bash
-git show HEAD:scripts/smoke/wf_smoke.py > /tmp/wf_smoke_old.py
-docker cp /tmp/wf_smoke_old.py comfyui:/tmp/
-docker cp scripts/smoke/lane_prompt_diff.py comfyui:/tmp/
-docker exec comfyui python3 /tmp/lane_prompt_diff.py /tmp/wf_smoke_old.py /tmp/wf_smoke.py
+git show HEAD:scripts/smoke/wf_smoke.py | docker exec -i comfyui sh -c "cat > /tmp/wf_smoke_old.py"
+docker exec comfyui python3 /workspace/scripts/smoke/lane_prompt_diff.py /tmp/wf_smoke_old.py /workspace/scripts/smoke/wf_smoke.py
 ```
 
 ## 3. Workflows with no lane
 
 Five profiles have no lane, either because the workflow needs a file the repo
-does not ship or because its weights are unpublished. Run those directly:
+does not ship or because its weights are unpublished. Run those directly; the
+bundled templates are already visible inside the container:
 
 ```bash
-docker cp "custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/<name>.json" comfyui:/tmp/
-docker exec comfyui python3 -u /tmp/wf_smoke.py "/tmp/<name>.json" 1800
+docker exec comfyui python3 -u /workspace/scripts/smoke/wf_smoke.py \
+  "/workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/<name>.json" 1800
 ```
 
-For input-dependent workflows, copy a real file into `ComfyUI/input/` and patch
+Another workflow file goes in through `docker exec`:
+
+```bash
+docker exec -i comfyui sh -c 'cat > /tmp/scratch.json' < scratch.json
+docker exec comfyui python3 -u /workspace/scripts/smoke/wf_smoke.py /tmp/scratch.json 1800
+```
+
+For input-dependent workflows, put a real file into `ComfyUI/input/` and patch
 a scratch copy of the JSON first. See
 [troubleshooting.md](troubleshooting.md#workflow-needs-your-own-input).
 
 ## 4. Bundled template coverage
 
 Coverage of this repo's own templates is tracked in
-`ComfyUI/tests/inference/bundled_template_coverage.json`, installed at startup by
-`patches/comfyui/bundled-template-smoke-harness.patch`. It scans the current
+`ComfyUI/tests/inference/bundled_template_coverage.json`, installed by the setup
+from `patches/comfyui/bundled-template-smoke-harness.patch`. It scans the current
 `ComfyUI/blueprints` directory at runtime, so a new bundled template cannot
 silently fall out of the report.
 
@@ -216,7 +229,7 @@ companion API graph stay in the matrix as `todo` or `blocked`.
    `<Display Name>.jpg` for the template browser. The existing ones are drawn
    with Z-Image Turbo in one flat style, the background colour set by category.
    A sample input no profile downloads goes in the pack's `example_inputs/`,
-   which the pack copies into `input/` at startup. To make a ComfyUI blueprint
+   which the pack copies into `input/` when ComfyUI starts. To make a ComfyUI blueprint
    open from the template browser, add it to `scripts/build_blueprint_templates.py`
    and run that script rather than editing the JSON by hand.
 3. Add a lane to `scripts/smoke/lanes.json`. Skip this only if the workflow
