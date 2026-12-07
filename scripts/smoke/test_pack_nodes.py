@@ -118,6 +118,11 @@ class Characters(unittest.TestCase):
         self.assertEqual(nodes.LoadCharacter().load("Rouva Virtanen")[3], "a woman of about 70")
         nodes.SaveCharacter().save("Rouva Virtanen", True, picture, voice)
         self.assertEqual(nodes.LoadCharacter().load("Rouva Virtanen")[3], "")  # replaced: no old description
+        self.assertNotIn("language", nodes.LoadCharacter().load("Rouva Virtanen")[1])  # no <Name>.lang
+        nodes.SaveCharacter().save("Rouva Virtanen", True, picture, voice, "", "French")
+        self.assertEqual(nodes.LoadCharacter().load("Rouva Virtanen")[1]["language"], "fr")
+        nodes.SaveCharacter().save("Rouva Virtanen", True, picture, voice)
+        self.assertNotIn("language", nodes.LoadCharacter().load("Rouva Virtanen")[1])  # replaced: no old language
         for bad in ("../x", "a/b", ".hidden", "", "x" * 61):
             with self.assertRaises(ValueError):
                 nodes.character_path(bad, ".png")
