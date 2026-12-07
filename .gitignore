@@ -13,6 +13,10 @@ pip_cache/*
 ultralytics_cache/*
 !ultralytics_cache/.gitkeep
 
+# Each ComfyUI container's compiled-code caches, owned by uid 65532 (docs/security.md)
+cache/*
+!cache/.gitkeep
+
 custom_nodes/*
 !custom_nodes/.gitkeep
 !custom_nodes/custom_nodes.txt

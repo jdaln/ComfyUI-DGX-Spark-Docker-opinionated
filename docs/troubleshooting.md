@@ -4,10 +4,13 @@
 
 | What you see | Likely cause | Go to |
 | --- | --- | --- |
-| Port 8188 refuses connections after `docker compose up` | Asset bootstrap is still running; the server starts after it | [Nothing is listening](#nothing-is-listening-yet) |
+| Port 8188 refuses connections after `docker compose up` | The setup has not run, or ComfyUI is still starting | [Nothing is listening](#nothing-is-listening-yet) |
+| `421 Misdirected Request` in the browser | The Host name is not in `COMFY_GATEWAY_HOSTS` | [Nothing is listening](#nothing-is-listening-yet) |
 | `model: 'X' not in ['No models found']` | The model directory does not exist yet | [Models never downloaded](#models-never-downloaded) |
 | A model family is empty after a full start | Provisioning never ran for it | [Models never downloaded](#models-never-downloaded) |
-| `403` or an auth warning in the download log | Gated repository, token missing or not approved | [Gated download refused](#gated-download-refused) |
+| A node fails trying to download its own weights | ComfyUI has no route out | [Models never downloaded](#models-never-downloaded) |
+| `403` or an auth warning in the setup's output | Gated repository, token missing or not approved | [Gated download refused](#gated-download-refused) |
+| `Permission denied` deleting a file in input or output | The files belong to ComfyUI's uid | [Deleting your files](#deleting-your-files) |
 | `weight_dtype: 'bf16' not in [...]` | Template predates a node schema change | [Widget value not in list](#widget-value-not-in-list) |
 | `FileNotFoundError` on a path that looks almost right | Two layers appended the same path segment | [Path segment joined twice](#path-segment-joined-twice) |
 | Tensor size mismatch inside an `...Inplace` node | Two latents being merged have different lengths | [Latent length mismatch](#latent-length-mismatch) |
@@ -22,17 +25,30 @@
 
 ## Nothing is listening yet
 
-ComfyUI starts after dependency installation and asset bootstrap finish. On a
-first run with a video profile selected that is tens of minutes. The compose
-healthcheck allows 30 minutes before reporting unhealthy.
+ComfyUI installs and downloads nothing at start; the setup does that
+beforehand. When nothing listens, either the setup has not run (ComfyUI exits
+with `no venv in /workspace/venv. Run the setup first`) or ComfyUI is still
+loading its node packs.
 
 ```bash
-docker logs -f comfyui
+docker compose ps
 docker exec comfyui bash -lc "curl -sf http://127.0.0.1:8188/system_stats -m 5 >/dev/null && echo UP || echo DOWN"
+docker logs -f comfyui        # only with DOCKER_LOG_DRIVER=local in .env
+```
+
+The containers keep no logs by default. Set `DOCKER_LOG_DRIVER=local` in `.env`
+and recreate them (`docker compose up -d`) to read them. If `comfyui` keeps
+restarting, run the setup:
+
+```bash
+docker compose --profile setup run --rm comfy-setup
+docker compose up -d
 ```
 
 If the UI is unreachable from another machine but `UP` inside the container,
-`COMFY_HOST_BIND` is still `127.0.0.1`. See [configuration.md](configuration.md).
+`COMFY_HOST_BIND` is still `127.0.0.1`. If the browser gets
+`421 Misdirected Request`, the gateway does not know the name or address you
+typed: add it to `COMFY_GATEWAY_HOSTS`. See [configuration.md](configuration.md).
 
 ## Models never downloaded
 
@@ -48,12 +64,15 @@ Empty or missing means provisioning never ran for that family. Check `.env`:
 - `COMFY_ASSET_PROFILES` must name the profile that provisions it. See
   [workflows.md](workflows.md).
 - `COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_ALLOWLIST` must contain only custom node
-  **directory** names. Profile names there download nothing. Startup warns about
-  entries matching no directory, so grep the log for `WARNING:` first.
+  **directory** names. Profile names there download nothing. The setup warns
+  about entries matching no directory, so look for `WARNING:` in its output
+  first.
 
-Then recreate the container. A restart keeps the old environment:
+Then run the setup, which does the downloading, and recreate the containers. A
+restart keeps the old environment:
 
 ```bash
+docker compose --profile setup run --rm comfy-setup
 docker compose up -d
 ```
 
@@ -61,11 +80,29 @@ This failure looks exactly like a broken workflow. It has produced
 `FileNotFoundError` and `model not in list` across fourteen workflows at once
 while every graph and node type was fine.
 
+A node that downloads its own weights at first use fails in ComfyUI, which has
+no route out and runs with Hugging Face offline. Give the file a profile group,
+so the setup fetches it. To let one container out for a while, see
+[security.md](security.md#relaxing-a-container).
+
 ## Gated download refused
 
-The log warns that Hugging Face access may be gated. Set `HF_TOKEN` in `.env`
-for an account that has accepted that specific repository's licence. Approval is
-per repository. The current list is in [models.md](models.md).
+The setup warns that Hugging Face access may be gated. Set `HF_TOKEN` in `.env`
+for an account that has accepted that specific repository's licence, then run
+the setup again. Approval is per repository. The current list is in
+[models.md](models.md).
+
+## Deleting your files
+
+Input, output and user files belong to uid 65532, the uid ComfyUI runs as. You
+can read them, not remove them. Use `comfy_files.sh`:
+
+```bash
+scripts/tools/comfy_files.sh rm output/video/old_00001.mp4
+scripts/tools/comfy_files.sh take output/audio ~/Music/comfy   # copy out, as yours
+```
+
+See [security.md](security.md#your-files).
 
 ## Widget value not in list
 
@@ -128,20 +165,21 @@ mismatch must also hold for arbitrary user clips.
 ```
 
 The `LoadAudio` or `LoadImage` widget default is empty by design, for templates
-the repo ships no sample for. Supply a file and patch a scratch copy of the
-workflow, never the checked-in default:
+the repo ships no sample for. Supply a file (upload it in the UI, or send it in
+as below) and patch a scratch copy of the workflow, never the checked-in
+default. `docker cp` does not work here: the container's root is read-only and
+its `/tmp` is in RAM.
 
 ```bash
-docker cp your-file.mp3 comfyui:/workspace/ComfyUI/input/your-file.mp3
-python3 -c "
+docker exec -i comfyui sh -c 'cat > /workspace/ComfyUI/input/your-file.mp3' < your-file.mp3
+docker exec comfyui python3 -c "
 import json
-wf = json.load(open('custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/<name>.json'))
+wf = json.load(open('/workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/<name>.json'))
 for n in wf['nodes']:
     if n['type'] in ('LoadAudio', 'LoadImage'):
         n['widgets_values'] = ['your-file.mp3']
 json.dump(wf, open('/tmp/scratch.json', 'w'))"
-docker cp /tmp/scratch.json comfyui:/tmp/scratch.json
-docker exec comfyui python3 -u /tmp/wf_smoke.py /tmp/scratch.json 1800
+docker exec comfyui python3 -u /workspace/scripts/smoke/wf_smoke.py /tmp/scratch.json 1800
 ```
 
 ## Black output or a VAE hang
@@ -176,7 +214,7 @@ such as Video Dubbing (LTX-2.3 Dub-It).
 Upstream tracks it in issues #13550 and #14811. The `dgx-state` fork carries
 the fix from upstream PR #14804, which casts the spectrogram to the encoder's
 dtype, so this only shows up on a ComfyUI checkout older than the current
-submodule pin. Update the submodule and restart.
+submodule pin. Update the submodule, run the setup and `docker compose up -d`.
 
 ## 3D export fails on bf16
 
@@ -184,7 +222,7 @@ Core's Pixal3D templates stop with `Got unsupported ScalarType BFloat16`, first
 in the texture bake and then in `MeshToFile3D`. With `--bf16-vae` the TRELLIS.2
 decoders produce bf16 colours, both steps convert them to NumPy, and NumPy has
 no bf16. The `dgx-state` fork casts them to float first, so as with the audio
-encode error, update the submodule and restart.
+encode error, update the submodule, run the setup and restart.
 
 On upstream ComfyUI, which has neither cast, start without `--bf16-vae`. The
 TRELLIS.2 VAEs then run in float16, which NumPy reads, and the multi-view
@@ -256,7 +294,8 @@ not export; the pack finds it in the library's symbol table. A minute after a
 HeartMuLa run the server is back to 2.3 GiB. Jobs queued back to back keep
 reusing the memory in between, so a batch runs at full speed.
 `COMFY_CPU_PURGE_IDLE_SECONDS` sets the wait (`0` turns the watcher off), and a
-`RAM Cleanup` node purges at once. The startup log says which applies:
+`RAM Cleanup` node purges at once. The startup log says which applies (with
+`DOCKER_LOG_DRIVER=local`, `docker logs comfyui 2>&1 | grep cpu-purge`):
 
 ```
 cpu-purge: mimalloc 2.2.4 found; returning freed CPU memory after 60 s idle
@@ -266,7 +305,9 @@ cpu-purge: disabled, libc10.so carries no mimalloc symbols
 When it is disabled, restarting the container is what returns the memory:
 `docker restart comfyui`.
 
-`MIMALLOC_PURGE_DELAY=0` in `.env` purges on every free instead, and costs
+`MIMALLOC_PURGE_DELAY: "0"` under `services.comfy.environment` in
+`docker-compose.override.yml` purges on every free instead (it is not read from
+`.env`: an empty value would mean 0), and costs
 speed, because memory that used to be reused is faulted in afresh: LTX-2.5
 lanes ran about 20% slower, the MiniMax H3 Easy refine about 8% slower, and a
 repeated HeartMuLa run took 144 s instead of 66 s. A longer delay is no middle
@@ -315,7 +356,7 @@ sub-problem is not evidence that the same fix applies.
 ## Command reference
 
 ```bash
-# Is the server accepting requests, or still provisioning?
+# Is the server accepting requests, or still starting?
 docker exec comfyui bash -lc "curl -sf http://127.0.0.1:8188/system_stats -m 5 >/dev/null && echo UP || echo DOWN"
 
 # What actually downloaded

@@ -1,8 +1,9 @@
 # Models and provisioning
 
-Models are not in the image and not in git. The container downloads them at
-startup, into `../ComfyData/models/` on the host. ComfyUI's HTTP server does not
-start until that finishes.
+Models are not in the image and not in git. The setup
+(`docker compose --profile setup run --rm comfy-setup`) downloads them into
+`../ComfyData/models/` on the host. ComfyUI itself runs without a route out and
+downloads nothing ([security.md](security.md)).
 
 ## The two download paths
 
@@ -38,8 +39,8 @@ matching custom node's example workflows visible, where the manifest's
 `selection_metadata` declares that link.
 
 Downloads resume. Partial files are kept as `.part` and progress is printed to
-the container log, so `docker logs -f comfyui` shows movement during a
-multi-gigabyte pull.
+the setup's output (`docker compose --profile setup run --rm comfy-setup`), so
+a multi-gigabyte pull shows movement in your terminal.
 
 ## The allowlist takes directory names
 

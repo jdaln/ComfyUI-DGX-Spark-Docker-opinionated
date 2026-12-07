@@ -12,8 +12,7 @@ for two unrelated channels.
 
 Runs in the container, which has PyAV and numpy:
 
-    docker cp scripts/smoke/audio_check.py comfyui:/tmp/
-    docker exec comfyui python3 /tmp/audio_check.py /workspace/ComfyUI/output/audio/*.flac
+    docker exec comfyui python3 /workspace/scripts/smoke/audio_check.py /workspace/ComfyUI/output/audio/*.flac
 """
 import sys
 

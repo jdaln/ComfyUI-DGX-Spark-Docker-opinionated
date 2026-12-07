@@ -5,8 +5,7 @@ The pack's modules are imported one by one with light stand-ins for the ComfyUI
 modules that would start CUDA or a server, so the tests run in seconds and use
 no GPU. They need the container's Python for torch, Pillow and av:
 
-    docker cp scripts/smoke/test_pack_nodes.py comfyui:/tmp/
-    docker exec comfyui python3 /tmp/test_pack_nodes.py
+    docker exec comfyui python3 /workspace/scripts/smoke/test_pack_nodes.py
 """
 import importlib
 import os

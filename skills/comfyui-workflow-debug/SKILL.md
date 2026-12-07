@@ -23,21 +23,24 @@ Empty or missing → check `.env`:
 - `COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_ALLOWLIST` must contain only
   **custom-node module folder names** (e.g. `ComfyUI-DGX-Spark-Templates`),
   never profile names — profile names silently no-op there.
-- After editing `.env`, run `docker compose up -d` (recreate, not restart) so
-  the new environment is actually read.
+- Downloads happen only in the setup. After editing `.env`, run
+  `docker compose --profile setup run --rm comfy-setup` (its output shows the
+  downloads and any `WARNING:`), then `docker compose up -d` (recreate, not
+  restart) to read the new environment.
+- ComfyUI itself is offline: no route out, Hugging Face offline, no `HF_TOKEN`.
+  A node that fetches its own weights at first use fails there; give the file a
+  profile group so the setup fetches it.
 - Confirm the server finished booting before testing:
   `docker exec comfyui bash -lc "curl -sf http://127.0.0.1:8188/system_stats -m 5 >/dev/null && echo UP || echo DOWN"`
-  — ComfyUI's HTTP server does not start until asset bootstrap finishes, so a
-  "connection refused" during a fresh provisioning run is expected, not a bug.
+  — nothing listening means the setup has not run (ComfyUI exits with
+  `no venv ... Run the setup first`) or it is still starting. Check
+  `docker compose ps`; `docker logs comfyui` works only with
+  `DOCKER_LOG_DRIVER=local` in `.env` (recreate after setting it).
 
-**2. Stage the harness (every fresh container wipes `/tmp`):**
-
-```bash
-docker cp scripts/smoke/wf_smoke.py   comfyui:/tmp/wf_smoke.py
-docker cp scripts/smoke/run_lanes.py  comfyui:/tmp/run_lanes.py
-docker cp scripts/smoke/lanes.json    comfyui:/tmp/lanes.json
-docker cp scripts/smoke/audit_refs.py comfyui:/tmp/audit_refs.py
-```
+**2. The harness is already in the container**, mounted read-only at
+`/workspace/scripts/smoke` (the checkout's current copy). `docker cp` does not
+work: the root is read-only and `/tmp` is in RAM. `run_lanes.py` reads
+`lanes.json` and `wf_smoke.py` beside it and writes `/tmp/lane_report.json`.
 
 **3. Reproduce with the smallest scope:**
 
@@ -48,15 +51,20 @@ import urllib.request, json
 req = urllib.request.Request('http://127.0.0.1:8188/queue', data=json.dumps({'clear': True}).encode(), headers={'Content-Type': 'application/json'})
 urllib.request.urlopen(req, timeout=30).read()"
 
-docker exec comfyui python3 -u /tmp/run_lanes.py <profile>
-docker exec comfyui python3 /tmp/audit_refs.py <profile>
+docker exec comfyui python3 -u /workspace/scripts/smoke/run_lanes.py <profile>
+docker exec comfyui cat /tmp/lane_report.json
+docker exec comfyui python3 /workspace/scripts/smoke/audit_refs.py <profile>
 ```
 
-For a workflow with no lane, copy it and run `wf_smoke.py` directly:
+For a workflow with no lane, run `wf_smoke.py` directly. Bundled templates are
+visible inside the container; any other file goes in through `docker exec -i`:
 
 ```bash
-docker cp "custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/<name>.json" comfyui:/tmp/
-docker exec comfyui python3 -u /tmp/wf_smoke.py "/tmp/<name>.json" 1800
+docker exec comfyui python3 -u /workspace/scripts/smoke/wf_smoke.py \
+  "/workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/<name>.json" 1800
+
+docker exec -i comfyui sh -c 'cat > /tmp/scratch.json' < scratch.json
+docker exec comfyui python3 -u /workspace/scripts/smoke/wf_smoke.py /tmp/scratch.json 1800
 ```
 
 **4. Classify the error by signature, then trace to source — never guess:**
@@ -78,7 +86,7 @@ docker exec comfyui python3 -u /tmp/wf_smoke.py "/tmp/<name>.json" 1800
 | Third-party node failing on this machine only: `Error finding free GPU: invalid literal for int() ... '[N/A]'`, or a model left on the CPU | It parses `nvidia-smi` memory, which the GB10 reports as `[N/A]` | Move the model to the device yourself after loading; do not trust the pack's GPU probe |
 | `Required input is missing: X` then `Output will be ignored`, yet the lane passes | The server dropped that one output node and ran the rest. Usually a widget the workflow stores no value for, which the frontend fills in | The input's spec in `/object_info`. Socketless display widgets such as ImageCompare's `compare_view` are now filled by the harness |
 | An image that is only "Image blocked by safety filter" on grey | Ideogram 4 given an empty prompt. No ComfyUI code produces it; it is the model's learned placeholder | The prompt that was sent. Upstream's `Text to Image (Ideogram v4)` blueprint starts empty; the fork's copy carries a default caption |
-| Available memory stays 10 to 15 GiB lower after a HeartMuLa run, a few GiB after other heavy workflows, even after `/free` and RAM Cleanup; the server's `RssAnon` stays high | Freed CPU tensors kept by the mimalloc inside PyTorch's `libc10.so` (aarch64 builds), which purges only during later allocation work. CUDA allocations do not show in `RssAnon` on GB10, and `malloc_trim` cannot reach mimalloc | The templates pack's `cpu_memory.py` returns it a minute after the queue empties. If it has not, read the startup log: `cpu-purge: disabled, ...` says why it could not find mimalloc in this torch, and `cannot read the prompt queue` means a core change broke its idle check. Until fixed, restart the container (`docker restart comfyui`) |
+| Available memory stays 10 to 15 GiB lower after a HeartMuLa run, a few GiB after other heavy workflows, even after `/free` and RAM Cleanup; the server's `RssAnon` stays high | Freed CPU tensors kept by the mimalloc inside PyTorch's `libc10.so` (aarch64 builds), which purges only during later allocation work. CUDA allocations do not show in `RssAnon` on GB10, and `malloc_trim` cannot reach mimalloc | The templates pack's `cpu_memory.py` returns it a minute after the queue empties. If it has not, read the startup log (`docker logs comfyui`, needs `DOCKER_LOG_DRIVER=local`): `cpu-purge: disabled, ...` says why it could not find mimalloc in this torch, and `cannot read the prompt queue` means a core change broke its idle check. Until fixed, restart the container (`docker restart comfyui`) |
 | `Input type (float) and bias type (c10::BFloat16) should be the same` in `LTXVAudioVAEEncode` | `--bf16-vae` loads the LTX audio VAE in bf16 while core's mel spectrogram stays float32; only audio encode hits it | The fork carries upstream PR #14804. On a checkout without it, update the submodule rather than dropping `--bf16-vae` |
 | `vram_free` in `/system_stats` far below the available column of `free -g` | `vram_free` counts the page cache as used, and model files stay cached after loading | Go by `ram_free` (available memory), as `run_lanes.py`'s gate does |
 
@@ -130,15 +138,20 @@ audit and a contact sheet in `tmp/sweep/`.
 
 ## Input-dependent workflows
 
+Input is writable by the container; send the file in (or upload it in the UI)
+and patch a scratch copy inside the container:
+
 ```bash
-docker cp your-file.ext comfyui:/workspace/ComfyUI/input/your-file.ext
-python3 -c "
+docker exec -i comfyui sh -c 'cat > /workspace/ComfyUI/input/your-file.ext' < your-file.ext
+docker exec comfyui python3 -c "
 import json
-wf = json.load(open('custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/<name>.json'))
+wf = json.load(open('/workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/<name>.json'))
 for n in wf['nodes']:
     if n['type'] in ('LoadAudio', 'LoadImage'):
         n['widgets_values'] = ['your-file.ext']
 json.dump(wf, open('/tmp/scratch.json', 'w'))"
-docker cp /tmp/scratch.json comfyui:/tmp/scratch.json
-docker exec comfyui python3 -u /tmp/wf_smoke.py /tmp/scratch.json 1800
+docker exec comfyui python3 -u /workspace/scripts/smoke/wf_smoke.py /tmp/scratch.json 1800
 ```
+
+Files in input and output belong to uid 65532. To delete them or copy them out
+as yours: `scripts/tools/comfy_files.sh rm|take` (see its header).
