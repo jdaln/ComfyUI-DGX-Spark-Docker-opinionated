@@ -675,6 +675,9 @@
   ],
   "speech-separation": [
    "speech-separation-model"
+  ],
+  "parakeet-tdt-0.6b-v3": [
+   "parakeet-tdt-0.6b-v3-model"
   ]
  },
  "selection_metadata": {
@@ -2959,6 +2962,13 @@
     "dest": "/workspace/ComfyUI/input/woman_gold_earring_teal_top_portrait.png",
     "url": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/refs/heads/main/input/woman_gold_earring_teal_top_portrait.png",
     "label": "Sample picture: a woman with a gold earring"
+   }
+  ],
+  "parakeet-tdt-0.6b-v3-model": [
+   {
+    "dest": "/workspace/ComfyUI/models/stt/parakeet/parakeet-tdt-0.6b-v3.q8_0.gguf",
+    "url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/541d1f99c6b0c3cd0b11a95167540bb8edefd82b/parakeet-tdt-0.6b-v3.q8_0.gguf",
+    "label": "NVIDIA Parakeet TDT 0.6B v3, word times for 25 European languages (CC-BY-4.0, NeMo-Speech.cpp GGUF)"
    }
   ]
  }

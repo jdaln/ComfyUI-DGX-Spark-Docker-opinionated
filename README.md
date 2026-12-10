@@ -14,7 +14,7 @@ the rest. If you like it, PRs are very welcome. Forked from this original work:
   than compiling them on every machine.
 - **33 custom node packs**, cloned by the setup from
   [`custom_nodes/custom_nodes.txt`](custom_nodes/custom_nodes.txt).
-- **122 asset profiles.** Name one in `.env` and the setup downloads every
+- **123 asset profiles.** Name one in `.env` and the setup downloads every
   model that workflow needs.
 - **Locked-down containers.** ComfyUI runs as a uid with no host account, with
   code and models read-only and no route to the internet; only the setup
@@ -208,7 +208,7 @@ from
 | `.env.example` | template for `.env` |
 | `docker-compose.override.yml.example` | optional mount for an apps repository in `apps/`, and a second instance on 8189 |
 | `constraints.txt` | the pinned torch / torchvision / torchaudio versions, and protobuf below 5 |
-| `asset-profiles.json` | the 122 profiles and the files each one downloads |
+| `asset-profiles.json` | the 123 profiles and the files each one downloads |
 | `scripts/bootstrap_comfy_assets.sh` | resolves and downloads those files |
 | `scripts/smoke/` | offline manifest and compose validation, in-container smoke lanes |
 | `scripts/tools/comfy_files.sh` | removes, or copies out as you, files in input, output and user (owned by ComfyUI's uid) |
