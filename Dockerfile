@@ -289,6 +289,22 @@ RUN git clone https://github.com/NVIDIA/NeMo-Speech.cpp.git /tmp/nemo-speech && 
     cmake --install build/cuda-asr --prefix /opt/nemo-speech && \
     cd / && rm -rf /tmp/nemo-speech
 
+# =====================================================================
+# CrispASR (MIT): the crispasr CLI for Cohere Transcribe 2, one static
+# CUDA binary (v0.8.58)
+# =====================================================================
+ARG CRISPASR_REF=ce620b0cf3686d3a1a98ad1777ab85005aba5d7f
+RUN git clone https://github.com/CrispStrobe/CrispASR.git /tmp/crispasr && \
+    cd /tmp/crispasr && \
+    git checkout ${CRISPASR_REF} && \
+    git submodule update --init --depth 1 && \
+    cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+        -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=121 \
+        -DCRISPASR_BUILD_TESTS=OFF -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_ALL_WARNINGS=OFF && \
+    cmake --build build -j ${BUILD_JOBS} --target crispasr-cli && \
+    install -D build/bin/crispasr /opt/crispasr/bin/crispasr && \
+    cd / && rm -rf /tmp/crispasr
+
 
 # Venv will be created at runtime in mounted volume
 ENV VENV_PATH="/workspace/venv"

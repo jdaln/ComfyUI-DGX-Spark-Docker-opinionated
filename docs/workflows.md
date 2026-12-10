@@ -2,17 +2,17 @@
 
 Every workflow this setup provisions, what it is for, and how to run it.
 
-`asset-profiles.json` defines 123 profiles. The 122 in the category tables below
+`asset-profiles.json` defines 125 profiles. The 124 in the category tables below
 are verified end to end on a DGX Spark: the models download, the workflow opens
 with no missing models, and it produces output. Run times are measured at each
 workflow's default settings. The remaining one is listed under
 [Provisioned, not yet hardware-verified](#provisioned-not-yet-hardware-verified).
 
-Most of those 122 have an automated smoke lane. Three do not, because their
+Most of those 124 have an automated smoke lane. Three do not, because their
 workflow needs an audio file the repo does not ship, so they were checked by
 hand instead: `vibevoice-large`, `heartmula-transcribe` and
-`tts-prompted-conversation`. They are marked below. One more holds only weights
-for nodes that no workflow here uses yet, and was checked by running those
+`tts-prompted-conversation`. They are marked below. Three more hold only weights
+for nodes no bundled workflow uses yet, and were checked by running those
 nodes: [Weights for other nodes](#weights-for-other-nodes).
 
 ## How to use this
@@ -1160,13 +1160,15 @@ non-commercial research.
 
 ## Weights for other nodes
 
-No workflow in this repo uses these yet; nodes of your own, or of a node pack you
-mount, can. Pick the profile so the weights are there before ComfyUI starts
-offline.
+No workflow in this repo uses these yet; the template pack's newer speech nodes,
+nodes of your own, or a node pack you mount can. Pick the profile so the weights
+are there before ComfyUI starts offline.
 
 | What you get | Profile | Used for | Disk |
 | --- | --- | --- | ---: |
 | Parakeet TDT 0.6B v3 for NeMo-Speech.cpp (CC-BY-4.0) | `parakeet-tdt-0.6b-v3` | word times that stay right on long recordings, 25 European languages | 0.7 GB |
+| Cohere Transcribe 2 (2B, Apache-2.0) for CrispASR | `cohere-transcribe-2` | Cohere Transcribe 2 Speech to Text: 14 languages, 0.8-1.0 % character errors in Arabic, French, Spanish and German, about 4 s for 8 min | 2.3 GB |
+| Canary 1B v2 (CC-BY-4.0) and its CTC aligner for CrispASR | `canary-1b-v2` | Canary Speech to Text: 25 European languages, the best Swedish (3.0 %) | 1.7 GB |
 
 Parakeet comes from NVIDIA's own repository. On 12 minutes of Finnish its word
 times stayed right to the end, where Nemotron 3.5 Transcribe's drifted by up to

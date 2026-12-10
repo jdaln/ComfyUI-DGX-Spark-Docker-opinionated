@@ -678,6 +678,12 @@
   ],
   "parakeet-tdt-0.6b-v3": [
    "parakeet-tdt-0.6b-v3-model"
+  ],
+  "cohere-transcribe-2": [
+   "cohere-transcribe-2-model"
+  ],
+  "canary-1b-v2": [
+   "canary-1b-v2-model"
   ]
  },
  "selection_metadata": {
@@ -2969,6 +2975,25 @@
     "dest": "/workspace/ComfyUI/models/stt/parakeet/parakeet-tdt-0.6b-v3.q8_0.gguf",
     "url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/541d1f99c6b0c3cd0b11a95167540bb8edefd82b/parakeet-tdt-0.6b-v3.q8_0.gguf",
     "label": "NVIDIA Parakeet TDT 0.6B v3, word times for 25 European languages (CC-BY-4.0, NeMo-Speech.cpp GGUF)"
+   }
+  ],
+  "cohere-transcribe-2-model": [
+   {
+    "dest": "/workspace/ComfyUI/models/stt/cohere/cohere-transcribe-2-q8_0.gguf",
+    "url": "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/22225efed010d41d55c7b6e188111088fab07be4/cohere-transcribe-2-q8_0.gguf",
+    "label": "Cohere Transcribe 2 (2B, Apache-2.0), q8_0 GGUF for CrispASR: 14 languages with word times"
+   }
+  ],
+  "canary-1b-v2-model": [
+   {
+    "dest": "/workspace/ComfyUI/models/stt/canary/canary-1b-v2-q8_0.gguf",
+    "url": "https://huggingface.co/cstr/canary-1b-v2-GGUF/resolve/f4a12db73daa964aa56a188826682f6b11fdc960/canary-1b-v2-q8_0.gguf",
+    "label": "NVIDIA Canary 1B v2 (CC-BY-4.0), q8_0 GGUF for CrispASR: 25 European languages, the best Swedish"
+   },
+   {
+    "dest": "/workspace/ComfyUI/models/stt/canary/canary-ctc-aligner-q8_0.gguf",
+    "url": "https://huggingface.co/cstr/canary-ctc-aligner-GGUF/resolve/2b22dc9aff585bc8368a5228173c8afe22c155b7/canary-ctc-aligner-q8_0.gguf",
+    "label": "Canary CTC aligner (CC-BY-4.0), q8_0 GGUF: word times for Canary's text"
    }
   ]
  }
