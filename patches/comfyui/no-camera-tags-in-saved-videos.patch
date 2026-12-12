@@ -1,0 +1,22 @@
+diff --git a/comfy_api/latest/_input_impl/video_types.py b/comfy_api/latest/_input_impl/video_types.py
+index 6135eb0e8..61a3cac7d 100644
+--- a/comfy_api/latest/_input_impl/video_types.py
++++ b/comfy_api/latest/_input_impl/video_types.py
+@@ -270,10 +270,15 @@ def probe_audio_params(container: InputContainer, audio_stream, max_packets: int
+     return 0, 0
+ 
+ 
++# A phone or camera tags its videos with where and with what they were filmed (location, make, model, the time
++# of filming, its own com.apple. or com.android. keys). Of the source's tags only ComfyUI's own are carried over.
++KEPT_SOURCE_TAGS = ("prompt", "workflow")
++
++
+ def write_output_metadata(container: InputContainer, output, metadata: dict | None):
+-    """Copy the source container's metadata, then overlay the caller's tags."""
++    """Copy ComfyUI's own tags from the source container, then overlay the caller's tags."""
+     for key, value in container.metadata.items():
+-        if metadata is None or key not in metadata:
++        if key in KEPT_SOURCE_TAGS and (metadata is None or key not in metadata):
+             output.metadata[key] = value
+     if metadata is not None:
+         for key, value in metadata.items():
