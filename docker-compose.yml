@@ -135,6 +135,8 @@ services:
       - ../ComfyData/input:/prepare/input
       - ../ComfyData/output:/prepare/output
       - ./cache:/cache
+      # The sample inputs the setup downloaded, copied into input when missing.
+      - ./samples:/samples:ro
     logging:
       driver: ${DOCKER_LOG_DRIVER:-none}
 
@@ -159,6 +161,8 @@ services:
       - ./SelfBuiltWheels:/workspace/SelfBuiltWheels
       - ./constraints.txt:/workspace/constraints.txt:ro
       - ../ComfyData/models:/workspace/ComfyUI/models
+      # The profiles' sample inputs; comfy-folders copies the ones missing into the server's input folder.
+      - ./samples:/workspace/ComfyUI/input
     env_file:
       - path: .env
         required: false

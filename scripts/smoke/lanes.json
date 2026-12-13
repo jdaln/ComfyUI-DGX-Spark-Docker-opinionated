@@ -75,6 +75,7 @@
     ["minimax-music-3",                             "audio_minimax_music_3"],
     ["qwen-image-2.1-t2i",                          "image_qwen_image_2_1_t2i"],
     ["qwen-image-2.1-edit",                         "image_qwen_image_2_1_image_edit"],
+    ["qwen-image-2.1-turbo-edit",                   "image_qwen_image_2_1_turbo_image_edit"],
     ["qwen-image-2.1-remove-background",            "image_qwen_image_2_1_background_removal"],
     ["muscriptor",                                  "/workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/Audio to MIDI (MuScriptor).json"],
     ["ltx-2.5-a2v",                                 "/workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/example_workflows/Audio to Video (LTX-2.5).json"],

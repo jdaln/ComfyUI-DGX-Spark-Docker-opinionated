@@ -2,13 +2,13 @@
 
 Every workflow this setup provisions, what it is for, and how to run it.
 
-`asset-profiles.json` defines 125 profiles. The 124 in the category tables below
+`asset-profiles.json` defines 127 profiles. The 126 in the category tables below
 are verified end to end on a DGX Spark: the models download, the workflow opens
 with no missing models, and it produces output. Run times are measured at each
 workflow's default settings. The remaining one is listed under
 [Provisioned, not yet hardware-verified](#provisioned-not-yet-hardware-verified).
 
-Most of those 124 have an automated smoke lane. Three do not, because their
+Most of those 126 have an automated smoke lane. Three do not, because their
 workflow needs an audio file the repo does not ship, so they were checked by
 hand instead: `vibevoice-large`, `heartmula-transcribe` and
 `tts-prompted-conversation`. They are marked below. Three more hold only weights
@@ -153,6 +153,7 @@ the gown from the second, on the sofa from the third.
 | What you get | Profile | Workflow | Type | Disk | Run |
 | --- | --- | --- | --- | ---: | ---: |
 | Text to image at up to 2K, with dense text and transparent backgrounds | `qwen-image-2.1-t2i` | `image_qwen_image_2_1_t2i` | Template | 24 GB | 25 s |
+| Same, on the Turbo model: fewer steps | `qwen-image-2.1-turbo-edit` | `image_qwen_image_2_1_turbo_image_edit` | Template | 31 GB | 20 s |
 | Instruction edits with up to ten reference images | `qwen-image-2.1-edit` | `image_qwen_image_2_1_image_edit` | Template | 24 GB | 35 s |
 | Background removal by instruction, with a real alpha channel | `qwen-image-2.1-remove-background` | `image_qwen_image_2_1_background_removal` | Template | 14 GB | 30 s |
 
@@ -552,7 +553,7 @@ here with the sample input each one was made for:
 | Text, image or first/last frame to video, with audio | `ltx-2.5-distilled` | `video_ltx2_5_t2v`, `_i2v`, `_flf2v` | Template | 41 GB | 100 s |
 | Same, NVFP4 transformer, 3 GB smaller on disk | `ltx-2.5-distilled-nvfp4` | Text to Video (LTX-2.5 NVFP4) | Ours | 38 GB | 90 s |
 | Upscale any existing video 2x, no generator needed | `ltx-2.5-latent-upscale` | Video Upscale (LTX-2.5 Latent 2x) | Ours | 2.3 GB | 160 s |
-| Timeline editor: multi-shot sequencing, per-segment prompts | `ltx-2.5-distilled-nvfp4` | LTX Director 2 (LTX-2.5) | Ours | 38 GB | GUI only |
+| Timeline editor: multi-shot sequencing, per-segment prompts | `ltx-2.5-director` | LTX Director 2 (LTX-2.5) | Ours | 38 GB | GUI only |
 | Place up to 50 keyframes at chosen frames | `ltx-2.5-sequencer` | Shot Sequencer (LTX-2.5) | Ours | 41 GB | 100 s |
 | A picture that speaks a recorded line; the audio drives the video | `ltx-2.5-a2v` | Audio to Video (LTX-2.5) | Ours | 45 GB | 386 s |
 | A clip that keeps characters, props and set from one reference sheet | `ltx-2.5-ingredients` | Reference Sheet to Video (LTX-2.5 Ingredients) | Ours | 46 GB | 191 s |
@@ -1145,9 +1146,11 @@ distilled SAM 3D Body with its own person detector; the node returns core's MHR
 pose data, so Face Expression, Smooth and Render are unchanged, and core's SAM 3D
 Body model only gives the mesh faces and colours. On the same 5 s clip it took
 35 s against 150 s, and the skeletons match frame for frame; the hands are a
-little tighter, because FAB has no separate hand pass. The node fetches FAB's
+little tighter, because FAB has no separate hand pass. The setup fetches FAB's
 source at a pinned commit into `models/fab/code/` instead of installing the
-package, and loads every plain-data checkpoint with `weights_only=True`. It
+package, with MHR's model and SPIN's joint regressor, which no profile entry can
+take out of their archives (`fab_fetch.py` in the template pack); the node loads
+every plain-data checkpoint with `weights_only=True`. It
 needs the SAM 3D Body licence accepted (for one config file) and SMPL 1.1.0
 placed by hand ([models.md](models.md#gated-models)). FAB's weights are for
 non-commercial research.

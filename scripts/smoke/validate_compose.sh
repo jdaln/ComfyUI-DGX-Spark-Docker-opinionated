@@ -84,8 +84,9 @@ for files in "docker-compose.yml" "docker-compose.yml $EXAMPLE"; do
         '((.cap_drop // []) | index("ALL") != null) and ((.cap_add // []) | sort == ["CHOWN", "DAC_OVERRIDE", "FOWNER"])' "$f"
     check "$label: comfy-folders sets no-new-privileges and a read-only root" \
         '((.security_opt // []) | index("no-new-privileges:true") != null) and .read_only == true' "$f"
-    check "$label: comfy-folders mounts no code or models" \
-        '(.volumes | length) as $n | [.volumes[].target | select(startswith("/prepare/") or . == "/cache")] | length == $n' "$f"
+    check "$label: comfy-folders mounts no code or models (only what it prepares, and the sample inputs read-only)" \
+        '(.volumes | length) as $n | [.volumes[] | select((.target | startswith("/prepare/")) or .target == "/cache"
+            or (.target == "/samples" and .read_only == true))] | length == $n' "$f"
 done
 
 # comfy-setup only exists with its profile.

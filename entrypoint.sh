@@ -291,6 +291,11 @@ setup() {
     apply_custom_node_patches
     bootstrap_asset_profiles
 
+    # What the FAB profile cannot fetch (FAB's source by git, a file out of MHR's zip, one out of SPIN's tar):
+    # fetched here, since serve has no internet. Nothing happens when the profile's weights are not there.
+    python /workspace/ComfyUI/custom_nodes/ComfyUI-DGX-Spark-Templates/fab_fetch.py /workspace/ComfyUI/models || \
+        echo "WARNING: FAB's source, MHR model or J_regressor could not be fetched; FAB Body Pose stops on first use" >&2
+
     # Serve cannot write .pyc files.
     echo "Compiling ComfyUI and the node packs..."
     python -m compileall -q -j 0 /workspace/ComfyUI /workspace/ComfyUI/custom_nodes >/dev/null 2>&1 || true
@@ -312,6 +317,14 @@ setup() {
 # ----------------------------------------------------------------------------- folders
 
 folders() {
+    # Sample inputs the setup downloaded for the selected profiles: the setup writes them into the checkout's
+    # ComfyUI/input (it cannot write the server's input folder, which belongs to the serving uid), and they are
+    # copied over here; a file already there, such as one a user uploaded, is never replaced.
+    if [ -d /samples ] && [ -d /prepare/input ]; then
+        cp -Rn /samples/. /prepare/input/ || exit 1
+        echo "folders: sample inputs copied to input (none replaced)"
+    fi
+
     # Folders under /prepare (input, output, user, cast) to the serving uid; only files not yet its own.
     for dir in /prepare/*; do
         [ -d "$dir" ] || continue
