@@ -20,15 +20,27 @@ nemo-speech CLI of NeMo-Speech.cpp, built into the image, once per clip. It
 frees ComfyUI's models first; the child process gives its memory back when it
 exits. Same outputs as Whisper Speech to Text.
 
+Cohere Speech to Text runs Cohere Transcribe 2 through the crispasr CLI of
+CrispASR, built into the image, once per clip: 14 languages, Finnish not among
+them. Its own word times held on long recordings, so they are used as they are.
+Canary Speech to Text runs NVIDIA Canary 1B v2 the same way (25 European
+languages; the best Swedish). Parakeet Speech to Text runs Parakeet TDT 0.6B v3
+through nemo-speech; its word times held where Nemotron's and Canary's ran late,
+so it can also give another model's text its times. All three: same outputs as
+Whisper Speech to Text. Measured: Cohere for its 14 languages (0.8-1.2 %
+character errors in Arabic, French, Spanish and German), Canary for Swedish,
+Nemotron's text on Parakeet's times for Finnish and Estonian.
+
 Voice Isolator runs Inworld's offline Voice Isolator v1 through the
 inworld-voice-isolation package and returns the voice and the removed
 background. It is not under ComfyUI's model management, so it is dropped after
 each run unless keep_model_loaded is set.
 
-All four read their files from models/ and download any that are missing from
+All seven read their files from models/ and download any that are missing from
 Hugging Face on first use; the asset profiles provision them in advance.
 """
 
+import difflib
 import gc
 import json
 import os
@@ -36,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import wave
 
 import numpy as np
@@ -621,9 +634,261 @@ class NemotronSpeechToText:
         return (texts, stamps)
 
 
+CRISPASR_BIN = os.environ.get("CRISPASR_BIN", "/opt/crispasr/bin/crispasr")
+COHERE_REPO = "cstr/cohere-transcribe-2.0-GGUF"
+COHERE_DIR = os.path.join(folder_paths.models_dir, "stt", "cohere")
+COHERE_FILE = "cohere-transcribe-2-q8_0.gguf"
+COHERE_LANGUAGES = {"Arabic": "ar", "German": "de", "Greek": "el", "English": "en", "Spanish": "es", "French": "fr",
+                    "Italian": "it", "Japanese": "ja", "Korean": "ko", "Dutch": "nl", "Polish": "pl",
+                    "Portuguese": "pt", "Vietnamese": "vi", "Chinese": "zh"}
+
+
+class CohereSpeechToText:
+    INPUT_IS_LIST = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        languages = ["auto"] + [f"{name} ({code})" for name, code in sorted(COHERE_LANGUAGES.items())]
+        return {
+            "required": {
+                "audio": ("AUDIO",),
+                "language": (languages, {"default": "auto",
+                                         "tooltip": "The spoken language. Name it when you know it; auto needs "
+                                                    "about 4 s of speech to tell."}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("text", "timestamps")
+    OUTPUT_IS_LIST = (True, True)
+    FUNCTION = "transcribe"
+    CATEGORY = "audio/speech"
+    DESCRIPTION = ("Writes down speech with Cohere Transcribe 2 (2B, Apache-2.0) through CrispASR: 14 languages, "
+                   "Finnish not among them. On 8 minutes of FLEURS it made 0.8-1.0 % character errors in Arabic, "
+                   "French, Spanish and German in about 4 s, with word times that held. timestamps holds one "
+                   "[start - end] word line per word, for Word Timestamps to Subtitles.")
+
+    def transcribe(self, audio, language):
+        if not os.path.exists(CRISPASR_BIN):
+            raise RuntimeError(f"{CRISPASR_BIN} is missing: this image was built without CrispASR. "
+                               "Rebuild it with `docker compose build comfy`.")
+        model = _fetch(COHERE_REPO, (COHERE_FILE,), COHERE_DIR)[0]
+        command = [CRISPASR_BIN, "--backend", "cohere_v2", "-m", model, "-oj", "-ojf", "-np"]
+        if language[0] != "auto":
+            command += ["-l", _code(language[0])]
+        texts, stamps = [], []
+        progress = comfy.utils.ProgressBar(len(audio))
+        with tempfile.TemporaryDirectory() as folder:
+            for i, path in enumerate(_clips_to_wavs(audio, folder)):
+                base = os.path.join(folder, f"clip_{i}")
+                _run_child(command + ["-f", path, "-of", base], output=None)
+                text, lines = _crispasr_result(base)
+                texts.append(text)
+                stamps.append(lines)
+                progress.update(1)
+        return (texts, stamps)
+
+
+PARAKEET_DIR = os.path.join(folder_paths.models_dir, "stt", "parakeet")
+PARAKEET_REPO = "nvidia/parakeet-tdt-0.6b-v3"
+PARAKEET_FILE = "parakeet-tdt-0.6b-v3.q8_0.gguf"
+# the 25 European languages of Parakeet TDT 0.6B v3 and Canary 1B v2
+EUROPEAN_LANGUAGES = {
+    "Bulgarian": "bg", "Croatian": "hr", "Czech": "cs", "Danish": "da", "Dutch": "nl", "English": "en",
+    "Estonian": "et", "Finnish": "fi", "French": "fr", "German": "de", "Greek": "el", "Hungarian": "hu",
+    "Italian": "it", "Latvian": "lv", "Lithuanian": "lt", "Maltese": "mt", "Polish": "pl", "Portuguese": "pt",
+    "Romanian": "ro", "Russian": "ru", "Slovak": "sk", "Slovenian": "sl", "Spanish": "es", "Swedish": "sv",
+    "Ukrainian": "uk",
+}
+CANARY_REPO = "cstr/canary-1b-v2-GGUF"
+CANARY_DIR = os.path.join(folder_paths.models_dir, "stt", "canary")
+CANARY_FILE = "canary-1b-v2-q8_0.gguf"
+CANARY_ALIGNER_REPO = "cstr/canary-ctc-aligner-GGUF"
+CANARY_ALIGNER_FILE = "canary-ctc-aligner-q8_0.gguf"
+
+
+def _code(language):
+    return language.rsplit("(", 1)[1].rstrip(")") if "(" in language else ""
+
+
+def _word_key(word):
+    return "".join(c for c in unicodedata.normalize("NFC", word.lower()) if c.isalnum())
+
+
+def _spread(words, start, end):
+    lengths = [max(1, len(_word_key(w))) for w in words]
+    total, t, out = sum(lengths), start, []
+    for n in lengths:
+        out.append((t, t + (end - start) * n / total))
+        t = out[-1][1]
+    return out
+
+
+def _align(words, timed):
+    """words (the text to keep) on the times of timed [(start, end, word)]: matched words take their times, a
+    differing stretch shares the span of the matching stretch by length, a word with nothing there sits between
+    its neighbours."""
+    a, b = [_word_key(w) for w in words], [_word_key(t[2]) for t in timed]
+    times = [None] * len(words)
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                times[i1 + k] = timed[j1 + k][:2]
+        elif tag == "replace":
+            times[i1:i2] = _spread(words[i1:i2], timed[j1][0], timed[j2 - 1][1])
+    i = 0
+    while i < len(times):
+        if times[i] is None:
+            prev_end = next((times[k][1] for k in range(i - 1, -1, -1) if times[k]), 0.0)
+            nxt = next((k for k in range(i + 1, len(times)) if times[k]), len(times))
+            next_start = times[nxt][0] if nxt < len(times) else prev_end + 0.3 * (nxt - i)
+            times[i:nxt] = _spread(words[i:nxt], prev_end, max(prev_end, next_start))
+            i = nxt
+        i += 1
+    return [(s, e, w) for (s, e), w in zip(times, words)]
+
+
+def _lines(words):
+    return "\n".join(f"[{s:.2f} - {e:.2f}] {w}" for s, e, w in words)
+
+
+def _clips_to_wavs(audio, folder):
+    """A 16 kHz mono WAV per clip of an AUDIO list."""
+    paths = []
+    for i, clip in enumerate(audio):
+        if not clip or "waveform" not in clip:
+            raise ValueError("There is no sound to write down: the video has no sound track. Use a clip in which "
+                             "people speak.")
+        speech = clip["waveform"][:1].float().mean(1, keepdim=True)
+        if clip["sample_rate"] != 16000:
+            speech = torchaudio.functional.resample(speech, clip["sample_rate"], 16000)
+        path = os.path.join(folder, f"clip_{i}.wav")
+        _write_wav(path, {"waveform": speech, "sample_rate": 16000})
+        paths.append(path)
+    return paths
+
+
+class ParakeetSpeechToText:
+    INPUT_IS_LIST = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        languages = [f"{name} ({code})" for name, code in sorted(EUROPEAN_LANGUAGES.items())]
+        return {
+            "required": {
+                "audio": ("AUDIO",),
+                "language": (languages, {"default": "Finnish (fi)"}),
+            },
+            "optional": {
+                "text": ("STRING", {"forceInput": True,
+                                    "tooltip": "Another model's transcript: kept as the text and given Parakeet's "
+                                               "word times."}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("text", "timestamps")
+    OUTPUT_IS_LIST = (True, True)
+    FUNCTION = "transcribe"
+    CATEGORY = "audio/speech"
+    DESCRIPTION = ("NVIDIA Parakeet TDT 0.6B v3 through NeMo-Speech.cpp: 25 European languages, with word times "
+                   "that held on long recordings (no word in a pause on 12 min of Finnish, where Nemotron's drifted "
+                   "by up to 94 s). With text connected, that text is kept and its words get Parakeet's times.")
+
+    def transcribe(self, audio, language, text=None):
+        if not os.path.exists(NEMO_SPEECH_BIN):
+            raise RuntimeError(f"{NEMO_SPEECH_BIN} is missing: this image was built without NeMo-Speech.cpp.")
+        model = _fetch(PARAKEET_REPO, (PARAKEET_FILE,), PARAKEET_DIR)[0]
+        texts, stamps = [], []
+        with tempfile.TemporaryDirectory() as folder:
+            for i, path in enumerate(_clips_to_wavs(audio, folder)):
+                command = [NEMO_SPEECH_BIN, "--quiet", "transcribe", path, "--model", model, "--language",
+                           _code(language[0]), "--format", "json", "--word-times"]
+                result = _run_child(command)
+                words = [(float(w["start"]), float(w["end"]), w["word"].strip()) for w in result.get("words", [])
+                         if w["word"].strip()]
+                given = text[i] if text and i < len(text) else None
+                if given and given.strip() and words:
+                    texts.append(given)
+                    stamps.append(_lines(_align(given.split(), words)))
+                else:
+                    texts.append(result.get("text", "").strip())
+                    stamps.append(_lines(words))
+        return (texts, stamps)
+
+
+class CanarySpeechToText:
+    INPUT_IS_LIST = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        languages = [f"{name} ({code})" for name, code in sorted(EUROPEAN_LANGUAGES.items())]
+        return {"required": {"audio": ("AUDIO",), "language": (languages, {"default": "Swedish (sv)"})}}
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("text", "timestamps")
+    OUTPUT_IS_LIST = (True, True)
+    FUNCTION = "transcribe"
+    CATEGORY = "audio/speech"
+    DESCRIPTION = ("NVIDIA Canary 1B v2 through CrispASR: 25 European languages. The best Swedish text tried (2.99 % "
+                   "character errors on 8 min, against 9.6-11.2 % for the others); its word times run late into "
+                   "pauses, so give its text Parakeet's times with Parakeet Speech to Text.")
+
+    def transcribe(self, audio, language):
+        if not os.path.exists(CRISPASR_BIN):
+            raise RuntimeError(f"{CRISPASR_BIN} is missing: this image was built without CrispASR.")
+        model = _fetch(CANARY_REPO, (CANARY_FILE,), CANARY_DIR)[0]
+        aligner = _fetch(CANARY_ALIGNER_REPO, (CANARY_ALIGNER_FILE,), CANARY_DIR)[0]
+        code = _code(language[0])
+        texts, stamps = [], []
+        with tempfile.TemporaryDirectory() as folder:
+            for i, path in enumerate(_clips_to_wavs(audio, folder)):
+                base = os.path.join(folder, f"clip_{i}")
+                _run_child([CRISPASR_BIN, "--backend", "canary", "-m", model, "-am", aligner, "-f", path, "-l", code,
+                            "-tl", code, "-oj", "-ojf", "-of", base, "-np"], output=None)
+                text, lines = _crispasr_result(base)
+                texts.append(text)
+                stamps.append(lines)
+        return (texts, stamps)
+
+
+def _run_child(command, output="json"):
+    """Runs a speech CLI, stoppable from ComfyUI; returns its stdout parsed as JSON (output "json") or None."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        child = subprocess.Popen(command, stdout=out if output else subprocess.DEVNULL, stderr=err)
+        try:
+            while child.poll() is None:
+                comfy.model_management.throw_exception_if_processing_interrupted()
+                time.sleep(0.2)
+        finally:
+            if child.poll() is None:
+                child.kill()
+        if child.returncode != 0:
+            err.seek(0)
+            raise RuntimeError(f"{os.path.basename(command[0])} failed ({child.returncode}): "
+                               f"{err.read().decode(errors='replace')[-2000:]}")
+        if output:
+            out.seek(0)
+            return json.loads(out.read().decode())
+    return None
+
+
+def _crispasr_result(base):
+    """(text, [start - end] word lines) of CrispASR's -oj -ojf output."""
+    with open(base + ".json", encoding="utf-8") as handle:
+        segments = json.load(handle).get("transcription", [])
+    text = " ".join(seg["text"].strip() for seg in segments if seg["text"].strip())
+    words = [(w["t0"] / 100, w["t1"] / 100, w["text"].strip()) for seg in segments for w in seg.get("words", [])
+             if w["text"].strip()]
+    return text, _lines(words)
+
+
 NODE_CLASS_MAPPINGS = {
     "WhisperSpeechToText": WhisperSpeechToText,
     "NemotronSpeechToText": NemotronSpeechToText,
+    "CohereSpeechToText": CohereSpeechToText,
+    "ParakeetSpeechToText": ParakeetSpeechToText,
+    "CanarySpeechToText": CanarySpeechToText,
     "ChatterboxSpeech": ChatterboxSpeech,
     "VoiceIsolator": VoiceIsolator,
 }
@@ -631,6 +896,9 @@ NODE_CLASS_MAPPINGS = {
 NODE_DISPLAY_NAME_MAPPINGS = {
     "WhisperSpeechToText": "Whisper Speech to Text",
     "NemotronSpeechToText": "Nemotron Speech to Text",
+    "CohereSpeechToText": "Cohere Transcribe 2 Speech to Text",
+    "ParakeetSpeechToText": "Parakeet Speech to Text",
+    "CanarySpeechToText": "Canary Speech to Text",
     "ChatterboxSpeech": "Chatterbox Speech",
     "VoiceIsolator": "Voice Isolator",
 }
