@@ -2646,9 +2646,9 @@
   "poro-2-8b-model": [
    {
     "type": "hf_snapshot",
-    "dest": "/workspace/ComfyUI/models/LLM/Llama-Poro-2-8B-Instruct",
-    "repo_id": "LumiOpen/Llama-Poro-2-8B-Instruct",
-    "label": "Poro 2 8B Instruct, Finnish and English chat model (LumiOpen)"
+    "dest": "/workspace/ComfyUI/models/LLM/Llama-Poro-2-8B-Long-Instruct",
+    "repo_id": "LumiOpen/Llama-Poro-2-8B-Long-Instruct",
+    "label": "Poro 2 8B Long Instruct, Finnish and English chat model with long context (LumiOpen)"
    }
   ],
   "sample-video-lounge": [

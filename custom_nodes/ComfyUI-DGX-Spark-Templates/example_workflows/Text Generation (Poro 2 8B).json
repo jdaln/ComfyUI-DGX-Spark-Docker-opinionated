@@ -170,7 +170,7 @@
     "Node name for S&R": "TransformersTextGenerate"
    },
    "widgets_values": [
-    "Llama-Poro-2-8B-Instruct",
+    "Llama-Poro-2-8B-Long-Instruct",
     "Kirjoita lyhyt ja ystävällinen sähköposti, jossa kutsut työkaverit piknikille perjantai-iltapäivänä.",
     512,
     0.7,
@@ -182,7 +182,7 @@
     false
    ],
    "widgets_values_named": {
-    "model": "Llama-Poro-2-8B-Instruct",
+    "model": "Llama-Poro-2-8B-Long-Instruct",
     "prompt": "Kirjoita lyhyt ja ystävällinen sähköposti, jossa kutsut työkaverit piknikille perjantai-iltapäivänä.",
     "max_new_tokens": 512,
     "temperature": 0.7,
@@ -283,10 +283,10 @@
     "Node name for S&R": "MarkdownNote"
    },
    "widgets_values": [
-    "## About this workflow\n\nLumiOpen's Poro 2 8B Instruct, Llama 3.1 8B trained further on Finnish and English (Llama 3.3 Community\nLicence), run through transformers by the template pack's Generate Text (Transformers) node. The model is\na folder in `models/LLM/`. In tests it wrote correct Finnish where Gemma 4 12B made mistakes in every\ntext.\n\nAsset profile: `poro-2-8b`."
+    "## About this workflow\n\nLumiOpen's Poro 2 8B Long Instruct, Llama 3.1 8B trained further on Finnish and English with a longer context\n(Llama 3.3 Community Licence), run through transformers by the template pack's Generate Text (Transformers) node. The model is\na folder in `models/LLM/`. In tests it wrote correct Finnish where Gemma 4 12B made mistakes in every\ntext.\n\nAsset profile: `poro-2-8b`."
    ],
    "widgets_values_named": {
-    "text": "## About this workflow\n\nLumiOpen's Poro 2 8B Instruct, Llama 3.1 8B trained further on Finnish and English (Llama 3.3 Community\nLicence), run through transformers by the template pack's Generate Text (Transformers) node. The model is\na folder in `models/LLM/`. In tests it wrote correct Finnish where Gemma 4 12B made mistakes in every\ntext.\n\nAsset profile: `poro-2-8b`."
+    "text": "## About this workflow\n\nLumiOpen's Poro 2 8B Long Instruct, Llama 3.1 8B trained further on Finnish and English with a longer context\n(Llama 3.3 Community Licence), run through transformers by the template pack's Generate Text (Transformers) node. The model is\na folder in `models/LLM/`. In tests it wrote correct Finnish where Gemma 4 12B made mistakes in every\ntext.\n\nAsset profile: `poro-2-8b`."
    },
    "color": "#432",
    "bgcolor": "#653"
