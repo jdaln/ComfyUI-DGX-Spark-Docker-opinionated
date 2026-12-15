@@ -724,28 +724,42 @@ def _spread(words, start, end):
     return out
 
 
+FILL_WORDS = 4  # a stretch only Parakeet heard, this many words or more, is filled with Parakeet's own words
+
+
 def _align(words, timed):
     """words (the text to keep) on the times of timed [(start, end, word)]: matched words take their times, a
     differing stretch shares the span of the matching stretch by length, a word with nothing there sits between
-    its neighbours."""
+    its neighbours. Where the text and the speech are far apart (FILL_WORDS words or more on one side, over twice
+    the other), Parakeet's own words are kept: Nemotron dropped repeated passages of a looped 3-min recording and
+    wrote another twice, and its words were spread over minutes and piled up at the end."""
     a, b = [_word_key(w) for w in words], [_word_key(t[2]) for t in timed]
-    times = [None] * len(words)
+    out = []  # [start or None, end or None, word]
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        heard, written = j2 - j1, i2 - i1
         if tag == "equal":
-            for k in range(i2 - i1):
-                times[i1 + k] = timed[j1 + k][:2]
+            out += [[timed[j1 + k][0], timed[j1 + k][1], words[i1 + k]] for k in range(written)]
+        elif max(heard, written) >= FILL_WORDS and (heard > 2 * written or written > 2 * heard):
+            # the two far apart: what Parakeet heard there (it heard every word on 12 min of Finnish), not text the
+            # model left out, or wrote twice, which would be spread over minutes or piled up at the end
+            out += [list(timed[j]) for j in range(j1, j2)]
         elif tag == "replace":
-            times[i1:i2] = _spread(words[i1:i2], timed[j1][0], timed[j2 - 1][1])
+            out += [[s, e, w] for (s, e), w in zip(_spread(words[i1:i2], timed[j1][0], timed[j2 - 1][1]),
+                                                   words[i1:i2])]
+        elif tag == "delete":  # a word or two Parakeet missed: between its neighbours
+            out += [[None, None, w] for w in words[i1:i2]]
     i = 0
-    while i < len(times):
-        if times[i] is None:
-            prev_end = next((times[k][1] for k in range(i - 1, -1, -1) if times[k]), 0.0)
-            nxt = next((k for k in range(i + 1, len(times)) if times[k]), len(times))
-            next_start = times[nxt][0] if nxt < len(times) else prev_end + 0.3 * (nxt - i)
-            times[i:nxt] = _spread(words[i:nxt], prev_end, max(prev_end, next_start))
+    while i < len(out):
+        if out[i][0] is None:
+            prev_end = next((out[k][1] for k in range(i - 1, -1, -1) if out[k][0] is not None), 0.0)
+            nxt = next((k for k in range(i + 1, len(out)) if out[k][0] is not None), len(out))
+            next_start = out[nxt][0] if nxt < len(out) else prev_end + 0.3 * (nxt - i)
+            spread = _spread([w for _, _, w in out[i:nxt]], prev_end, max(prev_end, next_start))
+            for k, (s, e) in enumerate(spread):
+                out[i + k][:2] = [s, e]
             i = nxt
         i += 1
-    return [(s, e, w) for (s, e), w in zip(times, words)]
+    return [(s, e, w) for s, e, w in out]
 
 
 def _lines(words):
@@ -793,7 +807,8 @@ class ParakeetSpeechToText:
     CATEGORY = "audio/speech"
     DESCRIPTION = ("NVIDIA Parakeet TDT 0.6B v3 through NeMo-Speech.cpp: 25 European languages, with word times "
                    "that held on long recordings (no word in a pause on 12 min of Finnish, where Nemotron's drifted "
-                   "by up to 94 s). With text connected, that text is kept and its words get Parakeet's times.")
+                   "by up to 94 s). With text connected, that text is kept and its words get Parakeet's times; a "
+                   "stretch of speech the text leaves out gets Parakeet's own words.")
 
     def transcribe(self, audio, language, text=None):
         if not os.path.exists(NEMO_SPEECH_BIN):
@@ -809,8 +824,10 @@ class ParakeetSpeechToText:
                          if w["word"].strip()]
                 given = text[i] if text and i < len(text) else None
                 if given and given.strip() and words:
-                    texts.append(given)
-                    stamps.append(_lines(_align(given.split(), words)))
+                    aligned = _align(given.split(), words)
+                    # the text as given, unless stretches only Parakeet heard were filled in
+                    texts.append(given if len(aligned) == len(given.split()) else " ".join(w for _, _, w in aligned))
+                    stamps.append(_lines(aligned))
                 else:
                     texts.append(result.get("text", "").strip())
                     stamps.append(_lines(words))

@@ -95,6 +95,34 @@ class Transcripts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No speech was found"):
             cues.group("", 42, 6.0, 0.8)
 
+    def test_align_fills_a_stretch_the_text_left_out(self):
+        # a passage said three times; the text model wrote it twice (Nemotron did so on a looped recording)
+        speech = load("speech_nodes")
+        passage = "hei kaikki ja tervetuloa tämän päivän suomen tunnille tänään puhumme".split()
+        heard = [(10.0 * loop + k, 10.0 * loop + k + 0.8, w) for loop in range(3) for k, w in enumerate(passage)]
+        written = passage * 2
+        aligned = speech._align(written, heard)
+        self.assertEqual(len(aligned), 30)
+        self.assertEqual([round(s) for s, _, _ in aligned], [round(s) for s, _, _ in heard])
+        self.assertTrue(all(a[0] <= b[0] for a, b in zip(aligned, aligned[1:])))
+        self.assertLessEqual(aligned[-1][1], heard[-1][1])
+
+    def test_align_leaves_out_a_passage_written_twice(self):
+        # the text has the passage once more than was said: it must not pile up at the end
+        speech = load("speech_nodes")
+        passage = "ensin kuuntelemme lyhyen keskustelun ja sitten harjoittelemme sanoja".split()
+        heard = [(10.0 * loop + k, 10.0 * loop + k + 0.8, w) for loop in range(2) for k, w in enumerate(passage)]
+        aligned = speech._align(passage * 3, heard)
+        self.assertEqual(len(aligned), 16)
+        self.assertEqual(sum(1 for s, _, _ in aligned if s >= heard[-1][0] - 1.0), 2)
+
+    def test_align_keeps_the_text(self):
+        speech = load("speech_nodes")
+        heard = [(k * 0.5, k * 0.5 + 0.4, w) for k, w in enumerate("hei kaikki ja tervetulo tunnille".split())]
+        aligned = speech._align("Hei kaikki, ja tervetuloa tunnille.".split(), heard)
+        self.assertEqual([w for _, _, w in aligned], "Hei kaikki, ja tervetuloa tunnille.".split())
+        self.assertEqual([s for s, _, _ in aligned], [s for s, _, _ in heard])
+
 
 class Characters(unittest.TestCase):
     def test_save_and_load(self):
