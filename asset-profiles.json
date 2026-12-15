@@ -640,6 +640,7 @@
   ],
   "nemotron-3.5-transcribe": [
    "nemotron-3.5-transcribe-model",
+   "parakeet-tdt-0.6b-v3-model",
    "subtitles-sample-input"
   ],
   "fab-pose-guide": [

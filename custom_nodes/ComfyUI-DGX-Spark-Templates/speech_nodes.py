@@ -553,6 +553,9 @@ class VoiceIsolator:
                 {"waveform": torch.stack(backgrounds), "sample_rate": rate})
 
 
+WORD_TIMES = ["Parakeet where it knows the language", "Nemotron"]
+
+
 class NemotronSpeechToText:
     INPUT_IS_LIST = True
 
@@ -566,6 +569,14 @@ class NemotronSpeechToText:
                                          "tooltip": "The spoken language. Name it when you know it: with auto, "
                                                     "short clips can come out in another language."}),
             },
+            "optional": {
+                "word_times": (WORD_TIMES, {"default": WORD_TIMES[0],
+                                            "tooltip": "Nemotron's own word times drift on long recordings (sentence "
+                                                       "ends up to 94 s off on 12 min of Finnish). Parakeet TDT 0.6B "
+                                                       "v3 times its words right in 25 European languages: with the "
+                                                       "language named and its model there, the text gets its "
+                                                       "times."}),
+            },
         }
 
     RETURN_TYPES = ("STRING", "STRING")
@@ -574,8 +585,9 @@ class NemotronSpeechToText:
     FUNCTION = "transcribe"
     CATEGORY = "audio/speech"
     DESCRIPTION = ("Writes down speech with NVIDIA Nemotron 3.5 Transcribe (30B, 4B active) through NeMo-Speech.cpp. "
-                   "timestamps holds one [start - end] word line per word, for Word Timestamps to Subtitles. It "
-                   "frees ComfyUI's models first; the model needs about 21 GB and is gone after the run.")
+                   "timestamps holds one [start - end] word line per word, for Word Timestamps to Subtitles; in the "
+                   "25 European languages Parakeet knows, Parakeet's times by default. It frees ComfyUI's models "
+                   "first; the model needs about 21 GB and is gone after the run.")
 
     @staticmethod
     def _run(wav_path, language, decoder):
@@ -607,11 +619,17 @@ class NemotronSpeechToText:
         return "\n".join(f"[{w['start']:.2f} - {w['end']:.2f}] {w['word'].strip()}"
                          for w in result.get("words", []) if w["word"].strip())
 
-    def transcribe(self, audio, language):
+    def transcribe(self, audio, language, word_times=None):
         if not os.path.exists(NEMO_SPEECH_BIN):
             raise RuntimeError(f"{NEMO_SPEECH_BIN} is missing: this image was built without NeMo-Speech.cpp. "
                                "Rebuild it with `docker compose build comfy`.")
         decoder, _ = _fetch(NEMOTRON_REPO, (NEMOTRON_DECODER, NEMOTRON_ENCODER), NEMOTRON_DIR)
+        code = _code(language[0]) if language[0] != "auto" else ""
+        parakeet = os.path.join(PARAKEET_DIR, PARAKEET_FILE)
+        retime = (word_times or WORD_TIMES)[0] == WORD_TIMES[0] and code in EUROPEAN_LANGUAGES.values()
+        if retime and not os.path.exists(parakeet):  # serve is offline: nothing is downloaded at run time
+            print(f"[speech] {parakeet} is missing (profile parakeet-tdt-0.6b-v3): Nemotron's own word times kept")
+            retime = False
         comfy.model_management.unload_all_models()
         comfy.model_management.soft_empty_cache()
         texts, stamps = [], []
@@ -628,8 +646,15 @@ class NemotronSpeechToText:
                 path = os.path.join(folder, f"clip_{i}.wav")
                 _write_wav(path, {"waveform": speech, "sample_rate": 16000})
                 result = self._run(path, language[0], decoder)
-                texts.append(result.get("text", "").strip())
-                stamps.append(self._word_lines(result))
+                text = result.get("text", "").strip()
+                heard = _parakeet_words(path, code, parakeet) if retime and text else []
+                if heard:
+                    aligned = _align(text.split(), heard)
+                    texts.append(text if len(aligned) == len(text.split()) else " ".join(w for _, _, w in aligned))
+                    stamps.append(_lines(aligned))
+                else:
+                    texts.append(text)
+                    stamps.append(self._word_lines(result))
                 progress.update(1)
         return (texts, stamps)
 
@@ -766,6 +791,14 @@ def _lines(words):
     return "\n".join(f"[{s:.2f} - {e:.2f}] {w}" for s, e, w in words)
 
 
+def _parakeet_words(path, code, model):
+    """Parakeet TDT 0.6B v3's [(start, end, word)] for a 16 kHz WAV, in the language with that code."""
+    result = _run_child([NEMO_SPEECH_BIN, "--quiet", "transcribe", path, "--model", model, "--language", code,
+                         "--format", "json", "--word-times"])
+    return [(float(w["start"]), float(w["end"]), w["word"].strip()) for w in result.get("words", [])
+            if w["word"].strip()]
+
+
 def _clips_to_wavs(audio, folder):
     """A 16 kHz mono WAV per clip of an AUDIO list."""
     paths = []
@@ -817,9 +850,8 @@ class ParakeetSpeechToText:
         texts, stamps = [], []
         with tempfile.TemporaryDirectory() as folder:
             for i, path in enumerate(_clips_to_wavs(audio, folder)):
-                command = [NEMO_SPEECH_BIN, "--quiet", "transcribe", path, "--model", model, "--language",
-                           _code(language[0]), "--format", "json", "--word-times"]
-                result = _run_child(command)
+                result = _run_child([NEMO_SPEECH_BIN, "--quiet", "transcribe", path, "--model", model,
+                                     "--language", _code(language[0]), "--format", "json", "--word-times"])
                 words = [(float(w["start"]), float(w["end"]), w["word"].strip()) for w in result.get("words", [])
                          if w["word"].strip()]
                 given = text[i] if text and i < len(text) else None

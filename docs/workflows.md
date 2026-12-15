@@ -767,7 +767,7 @@ A sixth profile, `bfs-ltx-2.3-multishot`, is waiting on upstream weights.
 | Speech in a sampled voice, 23 languages, Finnish from a Finnish fine-tune | `chatterbox-multilingual` | Text to Speech (Chatterbox Multilingual) | Ours | 5.3 GB | 15 s |
 | Speech in a cloned voice, 23 languages, 44.1 kHz | `audio8-tts` | Text to Speech (Audio8 Voice Clone) | Ours | 4.6 GB | 40 s |
 | Two people in a picture speak a script, subtitles included | `talking-characters` | Talking Characters with Subtitles | Ours | 55 GB | 571 s |
-| Subtitles for any video, the default: transcript, .srt and a burned-in copy, 40 languages, Finnish included, recordings up to an hour | `nemotron-3.5-transcribe` | Subtitles from Speech (Nemotron 3.5) | Ours | 21.4 GB | 40 s |
+| Subtitles for any video, the default: transcript, .srt and a burned-in copy, 40 languages, Finnish included, recordings up to an hour; Parakeet's word times in the 25 European languages | `nemotron-3.5-transcribe` | Subtitles from Speech (Nemotron 3.5) | Ours | 22.1 GB | 40 s |
 | Same with a smaller model, 100 languages, for those Nemotron lacks or when memory is short | `whisper-subtitles` | Subtitles from Speech (Whisper large-v3) | Ours | 3.1 GB | 35 s |
 | A voice cleaned of noise, music and room sound, and what was removed | `voice-isolator` | Clean Up Voice (Inworld Voice Isolator) | Ours | 0.3 GB | 10 s |
 | Two people talking over each other, split into one track each | `speech-separation` | Separate Two Speakers (MossFormer2) | Ours | 0.7 GB | 10 s |
@@ -851,12 +851,19 @@ script and the clip lengths, so their text and timing are exact. The sample
 script is Finnish; Qwen3-TTS has no Finnish, so the voices are designed in
 English. Join Dialogue stops the run when a clip comes back empty or far longer
 than its line, before the video model is asked for a runaway length.
-Recordings of real voices can replace the designed ones witSubtitles from Speech is for audio without a script. The default is the
+Recordings of real voices can replace the designed ones with one switch.
+
+Subtitles from Speech is for audio without a script. The default is the
 Nemotron template: NVIDIA's Nemotron 3.5 Transcribe 30B-A4B, run by the
 `nemo-speech` CLI of NeMo-Speech.cpp, which `Dockerfile` builds into the image.
 It writes punctuation and capitals, knows 40 languages and takes recordings up
 to an hour. The node frees ComfyUI's models first and needs about 21 GB while it
-runs. The Whisper template is the same graph with Whisper large-v3, for the
+runs. Its own word times drift on long recordings, so in the 25 European
+languages Parakeet knows, with the language named, the node gives Nemotron's
+text Parakeet's times (the profile provisions Parakeet too; the node's
+**word times** switch keeps Nemotron's own). Where the two transcripts are far
+apart, as when Nemotron leaves out a passage said twice, Parakeet's words are
+kept there. The Whisper template is the same graph with Whisper large-v3, for the
 languages Nemotron lacks or when memory is short. The Word Timestamps to
 Subtitles node groups the words into lines. Burn In Subtitles draws with DejaVu
 Sans, so burned-in text covers Latin, Greek and Cyrillic; Chinese, Japanese and
