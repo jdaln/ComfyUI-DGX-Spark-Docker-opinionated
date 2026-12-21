@@ -9,8 +9,8 @@ shader colours and the hand mask; it is not run.
 
 FAB is not pip-installed: its package would add top-level `bench`, `train` and
 `scripts` modules and pull a second OpenCV. The source is fetched once with git
-at a pinned commit into models/fab/code/ and put at the end of sys.path when the
-node first runs. pytorch_lightning is only FAB's base class and training
+at a pinned commit into models/fab/code/ (by the setup, see fab_fetch) and put at
+the end of sys.path when the node first runs. pytorch_lightning is only FAB's base class and training
 callbacks; a stand-in replaces it when the real one is missing. FAB loads its
 checkpoints unrestricted; here every plain-data checkpoint is loaded with
 weights_only=True. The detector keeps FAB's unpickler, which turns its
@@ -21,19 +21,15 @@ Files, all pinned and checked (the asset profile fetches them in advance):
 models/fab/weights/ (noahcao/FAB), models/fab/sam-3d-body-dinov3/ (config from
 the gated facebook/sam-3d-body-dinov3, MHR model from Meta's MHR release),
 models/body_models/mhr/ (MHR's SMPL conversion assets),
-models/body_models/smpl/J_regressor_h36m.npy (SPIN's data release). SMPL 1.1.0
+models/body_models/smpl/J_regressor_h36m.npy (SPIN's data release); FAB's source,
+the MHR model and the regressor come from fab_fetch, which the setup runs. SMPL 1.1.0
 itself needs a registration and is placed by hand.
 """
 
-import hashlib
-import io
 import os
-import subprocess
 import sys
-import tarfile
 import types
 import urllib.request
-import zipfile
 
 import numpy as np
 import torch
@@ -42,14 +38,13 @@ import comfy.model_management
 import comfy.utils
 import folder_paths
 
-FAB_REPO = "https://github.com/noahcao/FAB.git"
-FAB_COMMIT = "ec65caf40632b4d36eb48f58ab45ea56d3cba21a"
+from . import fab_fetch
+from .fab_fetch import FAB_COMMIT
+
 FAB_HF = "noahcao/FAB"
 FAB_HF_REVISION = "f2e204f280aa27944b98fbf783f618a4bea2c223"
 SAM3D_REPO = "facebook/sam-3d-body-dinov3"
 SAM3D_REVISION = "11aaa346c7204874a1cbafe3d39a979080b2c55a"
-MHR_ASSETS = "https://github.com/facebookresearch/MHR/releases/download/v1.0.1/assets.zip"
-MHR_MODEL_SHA256 = "352e271a6c42729c68554ceaea0c955e866970160c31e35506d782dc0f7377bc"
 MHR_RAW = "https://raw.githubusercontent.com/facebookresearch/MHR/85fc2cbaf77f606e41346cb791d8ad96a75e1a4b/tools/mhr_smpl_conversion/assets/"
 MHR_FILES = {
     "head_hand_mask.npz": "60a64a305731dcc1c09f167dfa844246443b3115ae05abebe3813aa64a9ba2ae",
@@ -60,29 +55,20 @@ MHR_FILES = {
     "smplx2mhr_mapping.npz": "94742d378ccbd6058ce8aa0221d16726d1e5def45490685c223b2e87c6070f97",
     "subsampled_vertex_indices.npy": "76008acafd4468dda802e3ee5523b29fef4de8408cc5e1c65351d4145efc01aa",
 }
-SPIN_DATA = "https://visiondata.cis.upenn.edu/spin/data.tar.gz"
-J_REGRESSOR_SHA256 = "c655cd7013d7829eb9acbebf0e43f952a3fa0305a53c35880e39192bfb6444a0"
 MODELS = {"FAB-L": "fab-l", "FAB-S": "fab-s"}
 SHARED = ("detector.pt", "smpl_fitter.pt", "smpl_fitter_mesh.pt", "contact_video.pt")
 
+_PATHS = fab_fetch.paths(folder_paths.models_dir)
 FAB_DIR = os.path.join(folder_paths.models_dir, "fab")
-CODE_DIR = os.path.join(FAB_DIR, "code", f"FAB-{FAB_COMMIT[:7]}")
-WEIGHTS_DIR = os.path.join(FAB_DIR, "weights")
-SAM3D_DIR = os.path.join(FAB_DIR, "sam-3d-body-dinov3")
-BODY_DIR = os.path.join(folder_paths.models_dir, "body_models")
-SMPL_DIR = os.path.join(BODY_DIR, "smpl")
+CODE_DIR, WEIGHTS_DIR, SAM3D_DIR, BODY_DIR, SMPL_DIR = (_PATHS[k] for k in ("code", "weights", "sam3d", "body",
+                                                                            "smpl"))
 
 _LOADED = {}
 NUMPY_SAFE = [np._core.multiarray._reconstruct, np.ndarray, np.dtype] + [
     type(np.dtype(t)) for t in ("float16", "float32", "float64", "int32", "int64", "uint8", "bool")]
 
 
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 24), b""):
-            h.update(block)
-    return h.hexdigest()
+_sha256 = fab_fetch.sha256
 
 
 def _download(url, path, sha256=None):
@@ -106,17 +92,7 @@ def _hf(repo, revision, name, folder):
 
 
 def _fetch_code():
-    if os.path.exists(os.path.join(CODE_DIR, "fab", "predictor.py")):
-        return
-    print(f"[fab] fetching FAB's source at {FAB_COMMIT[:7]} into {CODE_DIR}")
-    os.makedirs(CODE_DIR, exist_ok=True)
-    git = ["git", "-C", CODE_DIR]
-    subprocess.run(["git", "init", "-q", CODE_DIR], check=True)
-    subprocess.run(git + ["fetch", "-q", "--depth", "1", FAB_REPO, FAB_COMMIT], check=True)
-    subprocess.run(git + ["checkout", "-q", "FETCH_HEAD"], check=True)
-    head = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    if head != FAB_COMMIT:
-        raise RuntimeError(f"FAB source at {head}, expected {FAB_COMMIT}")
+    fab_fetch.fetch_code(CODE_DIR)
 
 
 def _fetch_files(model):
@@ -139,17 +115,7 @@ def _fetch_files(model):
         raise RuntimeError(f"model_config.yaml could not be downloaded from {SAM3D_REPO} ({type(e).__name__}). The "
                            f"repository is gated: accept its licence on https://huggingface.co/{SAM3D_REPO} with the "
                            "account whose token is HF_TOKEN in .env.") from None
-    mhr = os.path.join(SAM3D_DIR, "assets", "mhr_model.pt")
-    if not os.path.exists(mhr):
-        os.makedirs(os.path.dirname(mhr), exist_ok=True)
-        print(f"[fab] {mhr} is missing, downloading MHR's assets.zip")
-        data = urllib.request.urlopen(MHR_ASSETS).read()
-        with zipfile.ZipFile(io.BytesIO(data)) as z, open(mhr + ".part", "wb") as out:
-            out.write(z.read("assets/mhr_model.pt"))
-        if _sha256(mhr + ".part") != MHR_MODEL_SHA256:
-            os.remove(mhr + ".part")
-            raise RuntimeError("mhr_model.pt: sha256 mismatch")
-        os.replace(mhr + ".part", mhr)
+    fab_fetch.fetch_mhr_model(SAM3D_DIR)
     for name, digest in MHR_FILES.items():
         path = os.path.join(BODY_DIR, "mhr", name)
         if not os.path.exists(path):
@@ -159,16 +125,7 @@ def _fetch_files(model):
         raise RuntimeError(f"{smpl} is missing. SMPL needs a registration: download SMPL 1.1.0 for Python from "
                            "https://smpl.is.tue.mpg.de and copy basicmodel_neutral_lbs_10_207_0_v1.1.0.pkl there as "
                            "SMPL_NEUTRAL.pkl (male and female beside it as SMPL_MALE.pkl and SMPL_FEMALE.pkl).")
-    regressor = os.path.join(SMPL_DIR, "J_regressor_h36m.npy")
-    if not os.path.exists(regressor):
-        print(f"[fab] {regressor} is missing, downloading SPIN's data.tar.gz")
-        data = urllib.request.urlopen(SPIN_DATA).read()
-        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-            member = tar.extractfile("data/J_regressor_h36m.npy").read()
-        if hashlib.sha256(member).hexdigest() != J_REGRESSOR_SHA256:
-            raise RuntimeError("J_regressor_h36m.npy: sha256 mismatch")
-        with open(regressor, "wb") as out:
-            out.write(member)
+    fab_fetch.fetch_regressor(SMPL_DIR)
 
 
 def _lightning_standin():

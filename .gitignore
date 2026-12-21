@@ -40,3 +40,5 @@ list.md
 # see docker-compose.override.yml.example
 apps/
 docker-compose.override.yml
+samples/*
+!samples/.gitkeep

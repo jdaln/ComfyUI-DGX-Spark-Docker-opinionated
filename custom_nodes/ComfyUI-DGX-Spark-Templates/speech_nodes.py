@@ -553,6 +553,9 @@ class VoiceIsolator:
                 {"waveform": torch.stack(backgrounds), "sample_rate": rate})
 
 
+WORD_TIMES = ["Parakeet where it knows the language", "Nemotron"]
+
+
 class NemotronSpeechToText:
     INPUT_IS_LIST = True
 
@@ -566,6 +569,14 @@ class NemotronSpeechToText:
                                          "tooltip": "The spoken language. Name it when you know it: with auto, "
                                                     "short clips can come out in another language."}),
             },
+            "optional": {
+                "word_times": (WORD_TIMES, {"default": WORD_TIMES[0],
+                                            "tooltip": "Nemotron's own word times drift on long recordings (sentence "
+                                                       "ends up to 94 s off on 12 min of Finnish). Parakeet TDT 0.6B "
+                                                       "v3 times its words right in 25 European languages: with the "
+                                                       "language named and its model there, the text gets its "
+                                                       "times."}),
+            },
         }
 
     RETURN_TYPES = ("STRING", "STRING")
@@ -574,8 +585,9 @@ class NemotronSpeechToText:
     FUNCTION = "transcribe"
     CATEGORY = "audio/speech"
     DESCRIPTION = ("Writes down speech with NVIDIA Nemotron 3.5 Transcribe (30B, 4B active) through NeMo-Speech.cpp. "
-                   "timestamps holds one [start - end] word line per word, for Word Timestamps to Subtitles. It "
-                   "frees ComfyUI's models first; the model needs about 21 GB and is gone after the run.")
+                   "timestamps holds one [start - end] word line per word, for Word Timestamps to Subtitles; in the "
+                   "25 European languages Parakeet knows, Parakeet's times by default. It frees ComfyUI's models "
+                   "first; the model needs about 21 GB and is gone after the run.")
 
     @staticmethod
     def _run(wav_path, language, decoder):
@@ -607,11 +619,17 @@ class NemotronSpeechToText:
         return "\n".join(f"[{w['start']:.2f} - {w['end']:.2f}] {w['word'].strip()}"
                          for w in result.get("words", []) if w["word"].strip())
 
-    def transcribe(self, audio, language):
+    def transcribe(self, audio, language, word_times=None):
         if not os.path.exists(NEMO_SPEECH_BIN):
             raise RuntimeError(f"{NEMO_SPEECH_BIN} is missing: this image was built without NeMo-Speech.cpp. "
                                "Rebuild it with `docker compose build comfy`.")
         decoder, _ = _fetch(NEMOTRON_REPO, (NEMOTRON_DECODER, NEMOTRON_ENCODER), NEMOTRON_DIR)
+        code = _code(language[0]) if language[0] != "auto" else ""
+        parakeet = os.path.join(PARAKEET_DIR, PARAKEET_FILE)
+        retime = (word_times or WORD_TIMES)[0] == WORD_TIMES[0] and code in EUROPEAN_LANGUAGES.values()
+        if retime and not os.path.exists(parakeet):  # serve is offline: nothing is downloaded at run time
+            print(f"[speech] {parakeet} is missing (profile parakeet-tdt-0.6b-v3): Nemotron's own word times kept")
+            retime = False
         comfy.model_management.unload_all_models()
         comfy.model_management.soft_empty_cache()
         texts, stamps = [], []
@@ -628,8 +646,15 @@ class NemotronSpeechToText:
                 path = os.path.join(folder, f"clip_{i}.wav")
                 _write_wav(path, {"waveform": speech, "sample_rate": 16000})
                 result = self._run(path, language[0], decoder)
-                texts.append(result.get("text", "").strip())
-                stamps.append(self._word_lines(result))
+                text = result.get("text", "").strip()
+                heard = _parakeet_words(path, code, parakeet) if retime and text else []
+                if heard:
+                    aligned = _align(text.split(), heard)
+                    texts.append(text if len(aligned) == len(text.split()) else " ".join(w for _, _, w in aligned))
+                    stamps.append(_lines(aligned))
+                else:
+                    texts.append(text)
+                    stamps.append(self._word_lines(result))
                 progress.update(1)
         return (texts, stamps)
 
@@ -724,32 +749,54 @@ def _spread(words, start, end):
     return out
 
 
+FILL_WORDS = 4  # a stretch only Parakeet heard, this many words or more, is filled with Parakeet's own words
+
+
 def _align(words, timed):
     """words (the text to keep) on the times of timed [(start, end, word)]: matched words take their times, a
     differing stretch shares the span of the matching stretch by length, a word with nothing there sits between
-    its neighbours."""
+    its neighbours. Where the text and the speech are far apart (FILL_WORDS words or more on one side, over twice
+    the other), Parakeet's own words are kept: Nemotron dropped repeated passages of a looped 3-min recording and
+    wrote another twice, and its words were spread over minutes and piled up at the end."""
     a, b = [_word_key(w) for w in words], [_word_key(t[2]) for t in timed]
-    times = [None] * len(words)
+    out = []  # [start or None, end or None, word]
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        heard, written = j2 - j1, i2 - i1
         if tag == "equal":
-            for k in range(i2 - i1):
-                times[i1 + k] = timed[j1 + k][:2]
+            out += [[timed[j1 + k][0], timed[j1 + k][1], words[i1 + k]] for k in range(written)]
+        elif max(heard, written) >= FILL_WORDS and (heard > 2 * written or written > 2 * heard):
+            # the two far apart: what Parakeet heard there (it heard every word on 12 min of Finnish), not text the
+            # model left out, or wrote twice, which would be spread over minutes or piled up at the end
+            out += [list(timed[j]) for j in range(j1, j2)]
         elif tag == "replace":
-            times[i1:i2] = _spread(words[i1:i2], timed[j1][0], timed[j2 - 1][1])
+            out += [[s, e, w] for (s, e), w in zip(_spread(words[i1:i2], timed[j1][0], timed[j2 - 1][1]),
+                                                   words[i1:i2])]
+        elif tag == "delete":  # a word or two Parakeet missed: between its neighbours
+            out += [[None, None, w] for w in words[i1:i2]]
     i = 0
-    while i < len(times):
-        if times[i] is None:
-            prev_end = next((times[k][1] for k in range(i - 1, -1, -1) if times[k]), 0.0)
-            nxt = next((k for k in range(i + 1, len(times)) if times[k]), len(times))
-            next_start = times[nxt][0] if nxt < len(times) else prev_end + 0.3 * (nxt - i)
-            times[i:nxt] = _spread(words[i:nxt], prev_end, max(prev_end, next_start))
+    while i < len(out):
+        if out[i][0] is None:
+            prev_end = next((out[k][1] for k in range(i - 1, -1, -1) if out[k][0] is not None), 0.0)
+            nxt = next((k for k in range(i + 1, len(out)) if out[k][0] is not None), len(out))
+            next_start = out[nxt][0] if nxt < len(out) else prev_end + 0.3 * (nxt - i)
+            spread = _spread([w for _, _, w in out[i:nxt]], prev_end, max(prev_end, next_start))
+            for k, (s, e) in enumerate(spread):
+                out[i + k][:2] = [s, e]
             i = nxt
         i += 1
-    return [(s, e, w) for (s, e), w in zip(times, words)]
+    return [(s, e, w) for s, e, w in out]
 
 
 def _lines(words):
     return "\n".join(f"[{s:.2f} - {e:.2f}] {w}" for s, e, w in words)
+
+
+def _parakeet_words(path, code, model):
+    """Parakeet TDT 0.6B v3's [(start, end, word)] for a 16 kHz WAV, in the language with that code."""
+    result = _run_child([NEMO_SPEECH_BIN, "--quiet", "transcribe", path, "--model", model, "--language", code,
+                         "--format", "json", "--word-times"])
+    return [(float(w["start"]), float(w["end"]), w["word"].strip()) for w in result.get("words", [])
+            if w["word"].strip()]
 
 
 def _clips_to_wavs(audio, folder):
@@ -793,7 +840,8 @@ class ParakeetSpeechToText:
     CATEGORY = "audio/speech"
     DESCRIPTION = ("NVIDIA Parakeet TDT 0.6B v3 through NeMo-Speech.cpp: 25 European languages, with word times "
                    "that held on long recordings (no word in a pause on 12 min of Finnish, where Nemotron's drifted "
-                   "by up to 94 s). With text connected, that text is kept and its words get Parakeet's times.")
+                   "by up to 94 s). With text connected, that text is kept and its words get Parakeet's times; a "
+                   "stretch of speech the text leaves out gets Parakeet's own words.")
 
     def transcribe(self, audio, language, text=None):
         if not os.path.exists(NEMO_SPEECH_BIN):
@@ -802,15 +850,16 @@ class ParakeetSpeechToText:
         texts, stamps = [], []
         with tempfile.TemporaryDirectory() as folder:
             for i, path in enumerate(_clips_to_wavs(audio, folder)):
-                command = [NEMO_SPEECH_BIN, "--quiet", "transcribe", path, "--model", model, "--language",
-                           _code(language[0]), "--format", "json", "--word-times"]
-                result = _run_child(command)
+                result = _run_child([NEMO_SPEECH_BIN, "--quiet", "transcribe", path, "--model", model,
+                                     "--language", _code(language[0]), "--format", "json", "--word-times"])
                 words = [(float(w["start"]), float(w["end"]), w["word"].strip()) for w in result.get("words", [])
                          if w["word"].strip()]
                 given = text[i] if text and i < len(text) else None
                 if given and given.strip() and words:
-                    texts.append(given)
-                    stamps.append(_lines(_align(given.split(), words)))
+                    aligned = _align(given.split(), words)
+                    # the text as given, unless stretches only Parakeet heard were filled in
+                    texts.append(given if len(aligned) == len(given.split()) else " ".join(w for _, _, w in aligned))
+                    stamps.append(_lines(aligned))
                 else:
                     texts.append(result.get("text", "").strip())
                     stamps.append(_lines(words))

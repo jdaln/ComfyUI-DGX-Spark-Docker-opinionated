@@ -391,6 +391,14 @@
    "ltx-2.5-spatial-upscaler",
    "ltx-2.5-distilled-nvfp4"
   ],
+  "ltx-2.5-director": [
+   "ltx-2.5-text-encoder",
+   "ltx-2.5-video-vae",
+   "ltx-2.5-audio-vae",
+   "ltx-2.5-prompt-enhancer",
+   "ltx-2.5-spatial-upscaler",
+   "ltx-2.5-distilled-nvfp4"
+  ],
   "ltx-2.5-latent-upscale": [
    "ltx-2.5-video-vae",
    "ltx-2.5-spatial-upscaler",
@@ -428,6 +436,12 @@
    "qwen-image-2.1-core-assets",
    "qwen-image-2.1-pe-i2i",
    "qwen-image-2.1-edit-inputs"
+  ],
+  "qwen-image-2.1-turbo-edit": [
+   "qwen-image-2.1-core-assets",
+   "qwen-image-2.1-pe-i2i",
+   "qwen-image-2.1-turbo",
+   "qwen-image-2.1-turbo-edit-input"
   ],
   "qwen-image-2.1-remove-background": [
    "qwen-image-2.1-core-assets",
@@ -626,6 +640,7 @@
   ],
   "nemotron-3.5-transcribe": [
    "nemotron-3.5-transcribe-model",
+   "parakeet-tdt-0.6b-v3-model",
    "subtitles-sample-input"
   ],
   "fab-pose-guide": [
@@ -1898,6 +1913,20 @@
     "dest": "/workspace/ComfyUI/input/clothing_light_blue_denim_shirt.png",
     "url": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/refs/heads/main/input/clothing_light_blue_denim_shirt.png",
     "label": "Qwen-Image 2.1 image edit sample input (shirt)"
+   }
+  ],
+  "qwen-image-2.1-turbo": [
+   {
+    "dest": "/workspace/ComfyUI/models/diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors",
+    "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors",
+    "label": "Qwen-Image 2.1 Turbo diffusion model (int8 convrot)"
+   }
+  ],
+  "qwen-image-2.1-turbo-edit-input": [
+   {
+    "dest": "/workspace/ComfyUI/input/ballet_dancer_photography_minimalist_architecture.png",
+    "url": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/refs/heads/main/input/ballet_dancer_photography_minimalist_architecture.png",
+    "label": "Qwen-Image 2.1 Turbo image edit sample input"
    }
   ],
   "qwen-image-2.1-remove-background-input": [

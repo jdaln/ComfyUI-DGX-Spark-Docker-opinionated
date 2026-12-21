@@ -93,6 +93,7 @@ is skipped, costing only its own feature, never the setup.
 | `comfyui/custom-node-example-workflow-gating.patch` | `app/custom_node_manager.py` | reads `COMFY_CUSTOM_NODE_EXAMPLE_WORKFLOWS_ALLOWLIST`. Without it every installed pack's examples are visible |
 | `comfyui/ltx-blueprint-profile-alignment.patch` | `blueprints/*.json` | points the LTX blueprints at the filenames the `ltx-*` profiles download |
 | `comfyui/bundled-template-smoke-harness.patch` | `tests/inference/` | the coverage manifest and API smoke graphs used by [verifying.md](verifying.md) |
+| `comfyui/no-camera-tags-in-saved-videos.patch` | `comfy_api/latest/_input_impl/video_types.py` | Save Video and every other save of a loaded video keep only ComfyUI's own tags (prompt, workflow), not a phone's location, make, model or filming time. `scripts/smoke/test_video_tags.py` checks it |
 | `custom_nodes/wananimate-detection-onnx-extension.patch` | `ComfyUI-WanAnimatePreprocess/nodes.py` | makes the detection ONNX models selectable |
 
 Node packs are re-cloned on a fresh machine, so a fix that is not carried as a

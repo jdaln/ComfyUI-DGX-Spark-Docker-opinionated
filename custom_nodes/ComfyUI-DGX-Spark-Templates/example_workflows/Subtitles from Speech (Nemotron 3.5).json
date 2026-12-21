@@ -139,7 +139,8 @@
         "Node name for S&R": "NemotronSpeechToText"
       },
       "widgets_values": [
-        "auto"
+        "auto",
+        "Parakeet where it knows the language"
       ],
       "title": "Speech to text (Nemotron 3.5 Transcribe)"
     },
@@ -403,7 +404,7 @@
         "Node name for S&R": "MarkdownNote"
       },
       "widgets_values": [
-        "## Subtitles for any video\n\n1. Load a video with speech in **Video with speech**.\n2. Run. Nemotron 3.5 Transcribe writes down what is said and times every word, and Word Timestamps to Subtitles groups the words into subtitle lines.\n\nOutputs: an .srt file in `output/subtitles/`, a copy of the video with the subtitles burned in, in `output/video/`, and the plain transcript in the **Transcript** box. Burned-in subtitles draw Latin, Greek and Cyrillic letters; for other scripts use the .srt.\n\nSet the language in the speech to text node when you know it: with `auto`, short clips can come out in another language or translated. Nemotron knows 40 languages, Finnish included, and times words in all of them. It takes recordings up to an hour. `max_characters` and `max_seconds` decide how long one subtitle line gets.\n\nMemory: the node frees ComfyUI's models first and needs about 21 GB while it runs; the memory comes back when it ends."
+        "## Subtitles for any video\n\n1. Load a video with speech in **Video with speech**.\n2. Run. Nemotron 3.5 Transcribe writes down what is said and times every word, and Word Timestamps to Subtitles groups the words into subtitle lines.\n\nOutputs: an .srt file in `output/subtitles/`, a copy of the video with the subtitles burned in, in `output/video/`, and the plain transcript in the **Transcript** box. Burned-in subtitles draw Latin, Greek and Cyrillic letters; for other scripts use the .srt.\n\nSet the language in the speech to text node when you know it: with `auto`, short clips can come out in another language or translated. Nemotron knows 40 languages, Finnish included, and times words in all of them. Its own word times drift on long recordings: with the language set to one of the 25 European languages NVIDIA's Parakeet TDT 0.6B v3 knows, the node gives Nemotron's text Parakeet's times (**word times**; set it to `Nemotron` to keep Nemotron's own). It takes recordings up to an hour. `max_characters` and `max_seconds` decide how long one subtitle line gets.\n\nMemory: the node frees ComfyUI's models first and needs about 21 GB while it runs; the memory comes back when it ends."
       ],
       "title": "How to use"
     },
@@ -427,7 +428,7 @@
         "Node name for S&R": "MarkdownNote"
       },
       "widgets_values": [
-        "## About this workflow\n\nBuilt for this repo, a copy of Subtitles from Speech (Whisper large-v3) with the speech to text node swapped. Nemotron Speech to Text, Word Timestamps to Subtitles, Burn In Subtitles and Save Subtitles are this repo's template pack nodes. The first runs NVIDIA's [Nemotron 3.5 Transcribe 30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B) (OpenMDW-1.1) with the `nemo-speech` CLI of [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) (Apache-2.0), built into the image.\n\nWeights: AtomicChat's GGUF conversion, [AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF](https://huggingface.co/AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF): the `AD-NVFP4` decoder (19.7 GB) and the F16 encoder (1.7 GB), in `models/stt/nemotron/`. The node downloads them on first use.\n\nSample clip `dubit_input.mp4` from Lightricks' ComfyUI-LTXVideo examples.\n\nAsset profile: `nemotron-3.5-transcribe`."
+        "## About this workflow\n\nBuilt for this repo, a copy of Subtitles from Speech (Whisper large-v3) with the speech to text node swapped. Nemotron Speech to Text, Word Timestamps to Subtitles, Burn In Subtitles and Save Subtitles are this repo's template pack nodes. The first runs NVIDIA's [Nemotron 3.5 Transcribe 30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B) (OpenMDW-1.1) with the `nemo-speech` CLI of [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) (Apache-2.0), built into the image. Word times in the European languages: NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC-BY-4.0), 0.7 GB in `models/stt/parakeet/`.\n\nWeights: AtomicChat's GGUF conversion, [AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF](https://huggingface.co/AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF): the `AD-NVFP4` decoder (19.7 GB) and the F16 encoder (1.7 GB), in `models/stt/nemotron/`. The node downloads them on first use.\n\nSample clip `dubit_input.mp4` from Lightricks' ComfyUI-LTXVideo examples.\n\nAsset profile: `nemotron-3.5-transcribe`."
       ],
       "title": "About this workflow"
     }

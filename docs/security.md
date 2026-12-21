@@ -72,6 +72,10 @@ containers use uids with no host account.
 
 ### Your files
 
+A video saved from one you uploaded carries none of your phone's or camera's tags (where and with what it was
+filmed, and when): ComfyUI copies them by default, and a patch here stops that (see
+[maintenance.md](maintenance.md#patches)).
+
 Input, output and user data belong to uid 65532. You can read them. To remove them or copy them out as
 yours:
 
